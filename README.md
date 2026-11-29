@@ -41,7 +41,7 @@ Tests will be added during Sprint execution. No tests or analytics are implement
 REPORT_ID links the three tables. Use distinct report identifiers where appropriate to avoid inflated counts from many-to-many joins. Document missing values, denominators and reporting-date semantics.
 
 ## Collaboration
-[GitHub Project #180](https://github.com/orgs/UNFC-CPSC620/projects/180/views/2)
+[GitHub Project Page](https://github.com/orgs/UNFC-CPSC620/projects/180/views/2)
 
 Use issue-linked feature branches, peer-reviewed pull requests, and Red–Green–Refactor for selected stories. Close issues only when acceptance criteria and the agreed Definition of Done are met. Team estimates, assignments and Sprint dates require team approval.
 
