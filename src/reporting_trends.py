@@ -33,12 +33,14 @@ def _parse_dates(values: pd.Series) -> pd.Series:
     """Accept the provided English month style and unambiguous ISO dates/times."""
     text = values.astype("string").str.strip()
     result = pd.Series(pd.NaT, index=text.index, dtype="datetime64[ns]")
-    short = text.str.fullmatch(r"[0-9]{2}-[A-Za-z]{3}-[0-9]{2}", na=False)
-    long = text.str.fullmatch(r"[0-9]{2}-[A-Za-z]{3}-[0-9]{4}", na=False)
-    iso = text.str.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?)?", na=False)
-    result.loc[short] = pd.to_datetime(text.loc[short], format="%d-%b-%y", errors="coerce")
-    result.loc[long] = pd.to_datetime(text.loc[long], format="%d-%b-%Y", errors="coerce")
-    result.loc[iso] = pd.to_datetime(text.loc[iso], format="ISO8601", errors="coerce")
+    formats = (
+        (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{2}", "%d-%b-%y"),
+        (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{4}", "%d-%b-%Y"),
+        (r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?)?", "ISO8601"),
+    )
+    for pattern, fmt in formats:
+        mask = text.str.fullmatch(pattern, na=False)
+        result.loc[mask] = pd.to_datetime(text.loc[mask], format=fmt, errors="coerce")
     return result.dt.normalize()
 
 
@@ -51,6 +53,30 @@ def _bound(value, name):
     return parsed
 
 
+def _resolve_report_dates(ids: pd.Series, dates: pd.Series):
+    """Return one unambiguous day per valid ID and count date-quality issues.
+
+    Min and max are equal only when all valid evidence for the report agrees.
+    Missing/invalid rows do not override known non-conflicting evidence.
+    """
+    data = pd.DataFrame({"id": ids, "date": dates})
+    total = data["id"].nunique()
+    bounds = data.dropna(subset=["date"]).groupby("id")["date"].agg(["min", "max"])
+    conflicting = bounds["min"].ne(bounds["max"])
+    resolved = bounds.loc[~conflicting, "min"]
+    return resolved, int(total), int(total - len(bounds)), int(conflicting.sum())
+
+
+def _monthly_table(dates: pd.Series, months: pd.PeriodIndex) -> pd.DataFrame:
+    counts = dates.dt.to_period("M").value_counts().reindex(months, fill_value=0)
+    monthly = pd.DataFrame({"month_start": months.to_timestamp(),
+                            "year": months.year, "month": months.month,
+                            "report_count": counts.to_numpy(dtype=int)})
+    prior = monthly["report_count"].shift()
+    monthly["mom_percent"] = (monthly["report_count"] - prior) / prior.where(prior.gt(0)) * 100
+    return monthly
+
+
 def summarize_reporting_trends(
     reports: pd.DataFrame, *, start_date=None, end_date=None
 ) -> ReportingTrendSummary:
@@ -59,6 +85,8 @@ def summarize_reporting_trends(
     Undated reports and reports with inconsistent valid initial receipt dates
     are excluded from temporal totals and reported separately. Infer missing
     bounds from observed dates; fill all months within the selected period.
+    Month-over-month percent is undefined when the previous count is zero
+    or absent. Partial boundary months must be interpreted with caution.
     """
     missing = sorted({"REPORT_ID", "DATINTRECEIVED"} - set(reports.columns))
     if missing:
@@ -74,14 +102,9 @@ def summarize_reporting_trends(
     text = dates.astype("string").str.strip()
     date_missing = text.isna() | text.eq("").fillna(False)
     parsed = _parse_dates(dates)
-    data = pd.DataFrame({"id": ids.loc[valid_ids].reset_index(drop=True), "date": parsed})
-    total = data["id"].nunique()
-    valid_dates = data.dropna(subset=["date"])
-    distinct_dates = valid_dates.groupby("id")["date"].nunique()
-    conflicting = distinct_dates.gt(1)
-    undated = total - len(distinct_dates)
-    selected = valid_dates.loc[valid_dates["id"].isin(distinct_dates[~conflicting].index)]
-    selected = selected.drop_duplicates("id")["date"]
+    selected, total, undated, conflicting = _resolve_report_dates(
+        ids.loc[valid_ids].reset_index(drop=True), parsed
+    )
     dated_total = len(selected)
 
     lower = start if start is not None else selected.min()
@@ -92,22 +115,17 @@ def summarize_reporting_trends(
     else:
         months = pd.period_range(lower, upper, freq="M")
         selected = selected.loc[selected.ge(lower) & selected.le(upper)]
-    counts = selected.dt.to_period("M").value_counts().reindex(months, fill_value=0)
-    monthly = pd.DataFrame({"month_start": months.to_timestamp(),
-                            "year": months.year, "month": months.month,
-                            "report_count": counts.to_numpy(dtype=int)})
-    prior = monthly["report_count"].shift()
-    monthly["mom_percent"] = (monthly["report_count"] - prior) / prior.where(prior.gt(0)) * 100
+    monthly = _monthly_table(selected, months)
     annual = monthly.groupby("year", as_index=False)["report_count"].sum()
     return ReportingTrendSummary(
         total_reports=int(total),
         input_rows=len(reports),
         invalid_id_rows=int((~valid_ids).sum()),
-        duplicate_id_rows=len(data) - int(total),
+        duplicate_id_rows=int(valid_ids.sum()) - total,
         missing_date_rows=int(date_missing.sum()),
         invalid_date_rows=int((parsed.isna() & ~date_missing).sum()),
         undated_reports=int(undated),
-        conflicting_date_reports=int(conflicting.sum()),
+        conflicting_date_reports=conflicting,
         excluded_period_reports=dated_total - len(selected),
         selected_reports=len(selected),
         monthly=monthly,
