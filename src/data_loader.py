@@ -5,19 +5,26 @@ from pathlib import Path
 import pandas as pd
 
 
+_REQUIRED_COLUMNS = {
+    "reports": frozenset({"REPORT_ID", "REPORT_NO"}),
+    "report_drugs": frozenset({"REPORT_DRUG_ID", "REPORT_ID"}),
+    "reactions": frozenset({"REACTION_ID", "REPORT_ID"}),
+}
+
+
 def load_datasets(data_dir: Path) -> dict[str, pd.DataFrame]:
-    """Read the three CSVs and check that each has its required columns."""
-    required_columns = {
-        "reports": {"REPORT_ID", "REPORT_NO"},
-        "report_drugs": {"REPORT_DRUG_ID", "REPORT_ID"},
-        "reactions": {"REACTION_ID", "REPORT_ID"},
-    }
-    datasets = {}
-    for name, columns in required_columns.items():
+    """Read and validate the three CSVs, returning DataFrames keyed by file stem.
+
+    Read REPORT_NO as a string to preserve leading zeros.
+    Raise FileNotFoundError for a missing CSV and ValueError if required
+    columns are missing.
+    """
+    datasets: dict[str, pd.DataFrame] = {}
+    for name, required_columns in _REQUIRED_COLUMNS.items():
         csv_path = data_dir / f"{name}.csv"
         dtype = {"REPORT_NO": "string"} if name == "reports" else None
         frame = pd.read_csv(csv_path, dtype=dtype)
-        missing_columns = columns.difference(frame.columns)
+        missing_columns = required_columns.difference(frame.columns)
         if missing_columns:
             missing_names = ", ".join(sorted(missing_columns))
             raise ValueError(f"{csv_path.name} is missing required columns: {missing_names}")
