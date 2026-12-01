@@ -24,13 +24,37 @@ class ReactionSummary:
     system_organ_classes: pd.DataFrame
 
 
-def _normalize_ids(values):
+def _normalize_ids(values: pd.Series) -> pd.Series:
     text = values.astype("string").str.strip()
     valid = text.str.fullmatch(r"[+]?[0-9]+(?:\.0+)?", na=False)
     canonical = (text.str.replace(r"^\+", "", regex=True)
                  .str.replace(r"\.0+$", "", regex=True)
                  .str.lstrip("0"))
     return canonical.where(valid & canonical.ne("").fillna(False))
+
+
+def _clean_labels(values: pd.Series) -> pd.Series:
+    """Remove surrounding whitespace; missing/empty labels remain missing."""
+    labels = values.astype("string").str.strip()
+    return labels.mask(labels.eq(""))
+
+
+def _rank_by_report(
+    ids: pd.Series, labels: pd.Series, name: str, denominator: int
+) -> pd.DataFrame:
+    """One reusable ranking rule for both MedDRA dimensions."""
+    counts = (
+        pd.DataFrame({"id": ids, name: labels})
+        .dropna(subset=[name])
+        .groupby(name)["id"].nunique()
+        .rename("report_count").reset_index()
+        .sort_values(["report_count", name], ascending=[False, True])
+        .reset_index(drop=True)
+    )
+    counts.insert(0, "rank", range(1, len(counts) + 1))
+    counts["percent"] = counts["report_count"] / denominator * 100 if denominator else 0.0
+    counts["denominator"] = denominator
+    return counts
 
 
 def summarize_reactions(
@@ -45,6 +69,8 @@ def summarize_reactions(
     (including reports without reactions). Otherwise they use the valid unique
     report IDs in the supplied reaction frame. Missing labels are excluded
     independently from PT/SOC rankings, not from the report denominator.
+    Labels are stripped but not arbitrarily recoded; equal counts are ordered
+    by label ascending. The two rankings are independent and can overlap.
     """
     required = {"REPORT_ID", "PT_NAME_ENG", "SOC_NAME_ENG"}
     missing = sorted(required - set(reactions.columns))
@@ -63,34 +89,16 @@ def summarize_reactions(
         cohort = _normalize_ids(pd.Series(list(report_ids), dtype="object")).dropna().unique()
         included = valid & ids.isin(cohort)
         denominator = len(cohort)
-    data = reactions.loc[included, ["PT_NAME_ENG", "SOC_NAME_ENG"]].copy()
-    data["id"] = ids.loc[included]
-    pt = data["PT_NAME_ENG"].astype("string").str.strip()
-    pt = pt.mask(pt.eq(""))
-    soc = data["SOC_NAME_ENG"].astype("string").str.strip()
-    soc = soc.mask(soc.eq(""))
-
-    pt_counts = (pd.DataFrame({"id": data["id"], "preferred_term": pt})
-                 .dropna(subset=["preferred_term"]).groupby("preferred_term")["id"]
-                 .nunique().rename("report_count").reset_index()
-                 .sort_values(["report_count", "preferred_term"], ascending=[False, True])
-                 .reset_index(drop=True))
-    pt_counts.insert(0, "rank", range(1, len(pt_counts) + 1))
-    pt_counts["percent"] = pt_counts["report_count"] / denominator * 100 if denominator else 0.0
-    pt_counts["denominator"] = denominator
-
-    soc_counts = (pd.DataFrame({"id": data["id"], "system_organ_class": soc})
-                  .dropna(subset=["system_organ_class"]).groupby("system_organ_class")["id"]
-                  .nunique().rename("report_count").reset_index()
-                  .sort_values(["report_count", "system_organ_class"], ascending=[False, True])
-                  .reset_index(drop=True))
-    soc_counts.insert(0, "rank", range(1, len(soc_counts) + 1))
-    soc_counts["percent"] = soc_counts["report_count"] / denominator * 100 if denominator else 0.0
-    soc_counts["denominator"] = denominator
+    data = reactions.loc[included, ["PT_NAME_ENG", "SOC_NAME_ENG"]].reset_index(drop=True)
+    ids_in_scope = ids.loc[included].reset_index(drop=True)
+    pt = _clean_labels(data["PT_NAME_ENG"])
+    soc = _clean_labels(data["SOC_NAME_ENG"])
+    pt_counts = _rank_by_report(ids_in_scope, pt, "preferred_term", denominator)
+    soc_counts = _rank_by_report(ids_in_scope, soc, "system_organ_class", denominator)
 
     return ReactionSummary(
         total_reports=int(denominator),
-        reports_with_reactions=int(data["id"].nunique()),
+        reports_with_reactions=int(ids_in_scope.nunique()),
         input_rows=len(reactions),
         invalid_id_rows=int((~valid).sum()),
         excluded_cohort_rows=int((valid & ~included).sum()),
