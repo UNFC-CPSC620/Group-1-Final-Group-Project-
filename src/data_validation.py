@@ -1,18 +1,30 @@
 """Validate keys and relationships in Canada Vigilance datasets."""
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import pandas as pd
 
 
+_IssueKind = Literal[
+    "missing_primary_key",
+    "duplicate_primary_key",
+    "missing_foreign_key",
+    "orphan_foreign_key",
+]
+
+
 class ValidationIssue(TypedDict):
+    """A key problem and its affected-row count within one table."""
+
     table: str
     column: str
-    kind: str
+    kind: _IssueKind
     count: int
 
 
 class ValidationSummary(TypedDict):
+    """Key problems and the distinct count of reports referenced by both child tables."""
+
     issues: list[ValidationIssue]
     reports_with_drugs_and_reactions: int
 
@@ -22,14 +34,18 @@ def validate_datasets(
     report_drugs: pd.DataFrame,
     reactions: pd.DataFrame,
 ) -> ValidationSummary:
-    """Summarize key problems and count shared report IDs without changing inputs."""
+    """Validate the key columns of three DataFrames without modifying them.
+
+    Duplicate primary keys count every affected non-null row. Missing foreign
+    keys are reported separately from non-null keys absent from reports.
+    Each non-null report ID referenced by both child tables counts once.
+    """
     issues: list[ValidationIssue] = []
-    primary_keys = (
-        ("reports", reports, "REPORT_ID"),
+    child_tables = (
         ("report_drugs", report_drugs, "REPORT_DRUG_ID"),
         ("reactions", reactions, "REACTION_ID"),
     )
-    for table, frame, column in primary_keys:
+    for table, frame, column in (("reports", reports, "REPORT_ID"), *child_tables):
         keys = frame[column]
         missing = keys.isna()
         duplicates = keys.duplicated(keep=False) & ~missing
@@ -38,14 +54,16 @@ def validate_datasets(
 
     report_ids = pd.Index(reports["REPORT_ID"].dropna().unique())
     shared_report_ids = report_ids
-    for table, frame in (("report_drugs", report_drugs), ("reactions", reactions)):
+    for table, frame, _ in child_tables:
         foreign_keys = frame["REPORT_ID"]
         missing = foreign_keys.isna()
-        matches = foreign_keys.isin(report_ids)
-        orphans = ~missing & ~matches
+        references_report = foreign_keys.isin(report_ids)
+        orphans = ~missing & ~references_report
         _record_issue(issues, table, "REPORT_ID", "missing_foreign_key", int(missing.sum()))
         _record_issue(issues, table, "REPORT_ID", "orphan_foreign_key", int(orphans.sum()))
-        shared_report_ids = shared_report_ids.intersection(foreign_keys[matches].unique())
+        shared_report_ids = shared_report_ids.intersection(
+            foreign_keys[references_report].unique()
+        )
 
     return {
         "issues": issues,
@@ -54,7 +72,7 @@ def validate_datasets(
 
 
 def _record_issue(
-    issues: list[ValidationIssue], table: str, column: str, kind: str, count: int
+    issues: list[ValidationIssue], table: str, column: str, kind: _IssueKind, count: int
 ) -> None:
     if count:
         issues.append({"table": table, "column": column, "kind": kind, "count": count})
