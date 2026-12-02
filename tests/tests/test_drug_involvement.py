@@ -1,47 +1,58 @@
-
 import pandas as pd
+import pytest
+
+from src.analytics import analyze_drug_involvement
 
 
-def analyze_drug_involvement(report_drugs: pd.DataFrame) -> dict:
-    if not isinstance(report_drugs, pd.DataFrame):
-        raise TypeError("Input must be a pandas DataFrame.")
+@pytest.fixture
+def drug_data():
+    return pd.DataFrame({
+        "REPORT_ID": [1, 1, 2, 3, 3],
+        "DRUGNAME": ["Drug A", "Drug B", "Drug C", "Drug A", "Drug D"],
+        "DRUGINVOLV_ENG": [
+            "Suspect",
+            "Concomitant",
+            "Suspect",
+            "Suspect",
+            "Concomitant"
+        ]
+    })
 
-    required_columns = {
-        "REPORT_ID",
-        "DRUGNAME",
-        "DRUGINVOLV_ENG"
-    }
 
-    missing_columns = required_columns.difference(report_drugs.columns)
+def test_identifies_suspect_drugs(drug_data):
+    result = analyze_drug_involvement(drug_data)
 
-    if missing_columns:
-        raise ValueError(
-            f"Missing required columns: {sorted(missing_columns)}"
-        )
+    assert set(result["suspect_drugs"]) == {"Drug A", "Drug C"}
 
-    data = report_drugs.copy(deep=True)
 
-    drug_roles = (
-        data["DRUGINVOLV_ENG"]
-        .astype("string")
-        .str.strip()
-        .str.casefold()
-    )
+def test_identifies_concomitant_drugs(drug_data):
+    result = analyze_drug_involvement(drug_data)
 
-    suspect_data = data[drug_roles == "suspect"]
-    concomitant_data = data[drug_roles == "concomitant"]
+    assert set(result["concomitant_drugs"]) == {"Drug B", "Drug D"}
 
-    suspect_drugs = sorted(
-        suspect_data["DRUGNAME"].dropna().unique().tolist()
-    )
 
-    concomitant_drugs = sorted(
-        concomitant_data["DRUGNAME"].dropna().unique().tolist()
-    )
+def test_counts_distinct_reports_by_drug_role(drug_data):
+    result = analyze_drug_involvement(drug_data)
 
-    return {
-        "suspect_drugs": suspect_drugs,
-        "concomitant_drugs": concomitant_drugs,
-        "suspect_reports": suspect_data["REPORT_ID"].nunique(),
-        "concomitant_reports": concomitant_data["REPORT_ID"].nunique()
-    }
+    assert result["suspect_reports"] == 3
+    assert result["concomitant_reports"] == 2
+
+
+def test_rejects_invalid_input():
+    with pytest.raises((TypeError, ValueError)):
+        analyze_drug_involvement(None)
+
+
+def test_rejects_missing_columns():
+    invalid_data = pd.DataFrame({"REPORT_ID": [1]})
+
+    with pytest.raises(ValueError):
+        analyze_drug_involvement(invalid_data)
+
+
+def test_does_not_modify_original_data(drug_data):
+    original = drug_data.copy(deep=True)
+
+    analyze_drug_involvement(drug_data)
+
+    pd.testing.assert_frame_equal(drug_data, original)
