@@ -1,3 +1,4 @@
+
 import pandas as pd
 import pytest
 
@@ -30,7 +31,8 @@ def test_clean_dataframe_removes_extra_spaces():
 
 def test_clean_dataframe_converts_empty_strings_to_missing():
     df = pd.DataFrame({
-        "Name": ["Ana", "", "   "]
+        "Name": ["Ana", "", "   "],
+        "ID": [1, 2, 3]
     })
 
     cleaned = clean_dataframe(df)
