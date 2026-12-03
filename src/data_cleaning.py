@@ -1,3 +1,4 @@
+
 import pandas as pd
 
 
@@ -7,10 +8,10 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 
     Operations:
     - Validate the input.
-    - Remove leading/trailing spaces from column names.
+    - Remove leading and trailing spaces from column names.
     - Replace spaces in column names with underscores.
     - Reject duplicate column names after normalization.
-    - Trim leading/trailing spaces from text values.
+    - Trim spaces from text values.
     - Convert empty strings to missing values.
     - Preserve REPORT_ID as a nullable string.
     - Remove duplicate rows.
@@ -22,14 +23,14 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 
     cleaned = df.copy(deep=True)
 
-    # Normalize column names while preserving their original capitalization.
+    # Normalize column names while preserving capitalization.
     cleaned.columns = (
         cleaned.columns.astype(str)
         .str.strip()
         .str.replace(r"\s+", "_", regex=True)
     )
 
-    # Reject ambiguous column names.
+    # Reject duplicate column names after normalization.
     if cleaned.columns.duplicated().any():
         duplicates = cleaned.columns[
             cleaned.columns.duplicated()
@@ -52,11 +53,11 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 
         cleaned[column] = cleaned[column].replace("", pd.NA)
 
-    # Preserve report identifiers as strings.
+    # Preserve report identifiers as nullable strings.
     if "REPORT_ID" in cleaned.columns:
         cleaned["REPORT_ID"] = cleaned["REPORT_ID"].astype("string")
 
-    # Remove duplicate records and reset index.
+    # Remove duplicate rows and reset the index.
     cleaned = cleaned.drop_duplicates().reset_index(drop=True)
 
     return cleaned
