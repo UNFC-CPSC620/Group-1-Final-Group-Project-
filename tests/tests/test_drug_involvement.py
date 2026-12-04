@@ -5,6 +5,7 @@ from src.analytics import analyze_drug_involvement
 from src.data_loader import load_datasets
 from src.data_cleaning import clean_datasets
 
+
 @pytest.fixture
 def drug_data():
     return pd.DataFrame({
@@ -134,3 +135,50 @@ def test_does_not_modify_original_data(drug_data):
     analyze_drug_involvement(drug_data)
 
     pd.testing.assert_frame_equal(drug_data, original)
+
+
+def test_loader_cleaner_and_drug_involvement_integration(tmp_path):
+    data_dir = tmp_path
+
+    (data_dir / "reports.csv").write_text(
+        "REPORT_ID,REPORT_NO\n"
+        "9007199254740992,001\n"
+        "9007199254740993,002\n",
+        encoding="utf-8"
+    )
+
+    (data_dir / "report_drugs.csv").write_text(
+        "REPORT_DRUG_ID,REPORT_ID,DRUGNAME,DRUGINVOLV_ENG\n"
+        "1,9007199254740992,Drug A,Suspect\n"
+        "2,9007199254740992,Drug B,Concomitant\n"
+        "3,9007199254740993,Drug C,Suspect\n"
+        "4,,Drug Missing,Suspect\n",
+        encoding="utf-8"
+    )
+
+    (data_dir / "reactions.csv").write_text(
+        "REACTION_ID,REPORT_ID\n"
+        "1,9007199254740992\n"
+        "2,9007199254740993\n",
+        encoding="utf-8"
+    )
+
+    datasets = load_datasets(data_dir)
+
+    assert datasets["report_drugs"]["REPORT_ID"].iloc[0] == "9007199254740992"
+    assert datasets["report_drugs"]["REPORT_ID"].iloc[2] == "9007199254740993"
+
+    reports, report_drugs, reactions = clean_datasets(
+        datasets["reports"],
+        datasets["report_drugs"],
+        datasets["reactions"]
+    )
+
+    result = analyze_drug_involvement(report_drugs)
+
+    assert result["suspect_drugs"] == ["Drug A", "Drug C"]
+    assert result["concomitant_drugs"] == ["Drug B"]
+    assert result["suspect_reports"] == 2
+    assert result["concomitant_reports"] == 1
+
+    assert pd.isna(report_drugs["REPORT_ID"].iloc[3])
