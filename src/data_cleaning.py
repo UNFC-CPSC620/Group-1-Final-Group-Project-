@@ -1,18 +1,19 @@
+import re
+from datetime import date, datetime
+from numbers import Integral
 
 import pandas as pd
-from numbers import Integral
 
 
 def _normalize_report_ids(values: pd.Series) -> pd.Series:
     """
     Preserve REPORT_ID values as nullable strings.
 
-    Valid IDs must be positive integer identifiers.
-    Invalid, missing, zero, negative, decimal and malformed IDs
-    are converted to pd.NA.
+    Accept positive integer IDs, including strings such as
+    '7', '+7', '0007' and '7.0'.
 
-    Integer values are converted directly to strings to avoid
-    floating-point precision loss.
+    Reject missing, zero, negative, malformed, Unicode-digit
+    and floating-point values.
     """
 
     normalized_values = []
@@ -29,16 +30,23 @@ def _normalize_report_ids(values: pd.Series) -> pd.Series:
             text = value.strip()
 
         else:
-            # Do not convert floating-point identifiers because
-            # their original precision may already have been lost.
             normalized_values.append(pd.NA)
             continue
 
-        if (
-            text.isdigit()
-            and any(character != "0" for character in text)
-        ):
-            normalized_values.append(text)
+        if not re.fullmatch(r"\+?[0-9]+(?:\.0+)?", text):
+            normalized_values.append(pd.NA)
+            continue
+
+        if text.startswith("+"):
+            text = text[1:]
+
+        if "." in text:
+            text = text.split(".", maxsplit=1)[0]
+
+        canonical_id = text.lstrip("0")
+
+        if canonical_id:
+            normalized_values.append(canonical_id)
         else:
             normalized_values.append(pd.NA)
 
@@ -51,8 +59,7 @@ def _normalize_report_ids(values: pd.Series) -> pd.Series:
 
 def _clean_text_column(values: pd.Series) -> pd.Series:
     """
-    Trim whitespace from string values and convert empty strings
-    to missing values without modifying non-string values.
+    Trim whitespace and convert empty strings to missing values.
     """
 
     cleaned_values = []
@@ -78,28 +85,83 @@ def _validate_age(values: pd.Series) -> pd.Series:
     """
     Convert AGE to nullable numeric values.
 
-    Non-numeric and negative ages become pd.NA.
-    Valid ages are preserved as numeric values.
+    Non-numeric, negative and infinite values become pd.NA.
     """
 
-    age = pd.to_numeric(values, errors="coerce")
+    age = pd.to_numeric(
+        values,
+        errors="coerce"
+    ).astype("Float64")
 
-    age = age.mask(age < 0)
+    invalid = (
+        (age < 0)
+        | age.isin([float("inf"), float("-inf")])
+    )
 
-    return age.astype("Float64")
+    return age.mask(invalid)
 
 
 def _validate_dates(values: pd.Series) -> pd.Series:
     """
-    Convert DATINTRECEIVED to datetime.
+    Parse supported date formats.
 
-    Invalid dates and missing values become NaT.
-    Original input values remain unchanged in the source DataFrame.
+    Supported formats:
+    - YYYY-MM-DD
+    - DD-MMM-YY
+    - YYYY-MM-DD HH:MM:SS
+    - YYYY-MM-DDTHH:MM:SS
+
+    Invalid dates become NaT.
     """
 
-    return pd.to_datetime(
-        values,
-        errors="coerce"
+    supported_formats = [
+        "%Y-%m-%d",
+        "%d-%b-%y",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S"
+    ]
+
+    parsed_values = []
+
+    for value in values:
+        if pd.isna(value):
+            parsed_values.append(pd.NaT)
+            continue
+
+        if isinstance(value, (pd.Timestamp, datetime, date)):
+            parsed_values.append(
+                pd.to_datetime(value, errors="coerce")
+            )
+            continue
+
+        if not isinstance(value, str):
+            parsed_values.append(pd.NaT)
+            continue
+
+        text = value.strip()
+
+        if not text:
+            parsed_values.append(pd.NaT)
+            continue
+
+        parsed_date = pd.NaT
+
+        for date_format in supported_formats:
+            try:
+                parsed_date = datetime.strptime(
+                    text,
+                    date_format
+                )
+                break
+            except ValueError:
+                continue
+
+        parsed_values.append(parsed_date)
+
+    return pd.Series(
+        pd.to_datetime(parsed_values, errors="coerce"),
+        index=values.index,
+        name=values.name
     )
 
 
@@ -108,38 +170,37 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     Clean a DataFrame without modifying the original.
 
     Operations:
-    - Validate the input.
+    - Validate input.
     - Normalize column names while preserving capitalization.
     - Reject duplicate and ambiguous column names.
-    - Preserve REPORT_ID as a nullable string before other operations.
-    - Trim whitespace from text values.
-    - Convert blank strings to missing values.
-    - Validate AGE as a non-negative numeric value.
-    - Validate DATINTRECEIVED as a datetime value.
-    - Convert invalid values to missing values without dropping rows.
+    - Normalize REPORT_ID before other cleaning operations.
+    - Trim text values.
+    - Convert empty strings to missing values.
+    - Validate AGE.
+    - Validate DATINTRECEIVED.
+    - Preserve rows containing invalid or missing values.
     - Remove duplicate rows.
     - Reset the index.
 
     Invalid-value policy:
     - Invalid REPORT_ID values become pd.NA.
-    - Invalid or negative AGE values become pd.NA.
+    - Invalid AGE values become pd.NA.
     - Invalid DATINTRECEIVED values become NaT.
-    - Missing and invalid values do not cause rows to be removed.
     """
 
     if not isinstance(df, pd.DataFrame):
-        raise TypeError("Input must be a pandas DataFrame.")
+        raise TypeError(
+            "Input must be a pandas DataFrame."
+        )
 
     cleaned = df.copy(deep=True)
 
-    # Normalize column names while preserving capitalization.
     cleaned.columns = (
         cleaned.columns.astype(str)
         .str.strip()
         .str.replace(r"\s+", "_", regex=True)
     )
 
-    # Reject duplicate or ambiguous column names.
     normalized_keys = pd.Index(
         [column.casefold() for column in cleaned.columns]
     )
@@ -154,15 +215,12 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
             f"{duplicates}"
         )
 
-    # Preserve REPORT_ID before any operation that could infer floats.
     if "REPORT_ID" in cleaned.columns:
         cleaned["REPORT_ID"] = _normalize_report_ids(
             cleaned["REPORT_ID"]
         )
 
-    # Clean text columns without modifying REPORT_ID.
     for column in cleaned.columns:
-
         if column == "REPORT_ID":
             continue
 
@@ -174,20 +232,21 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
                 cleaned[column]
             )
 
-    # Validate AGE when present.
     if "AGE" in cleaned.columns:
         cleaned["AGE"] = _validate_age(
             cleaned["AGE"]
         )
 
-    # Validate DATINTRECEIVED when present.
     if "DATINTRECEIVED" in cleaned.columns:
         cleaned["DATINTRECEIVED"] = _validate_dates(
             cleaned["DATINTRECEIVED"]
         )
 
-    # Remove duplicate rows and reset the index.
-    cleaned = cleaned.drop_duplicates().reset_index(drop=True)
+    cleaned = (
+        cleaned
+        .drop_duplicates()
+        .reset_index(drop=True)
+    )
 
     return cleaned
 
@@ -204,12 +263,16 @@ def clean_datasets(reports, report_drugs, reactions):
 
     reports_cleaned = clean_dataframe(reports)
 
-    report_drugs_cleaned = clean_dataframe(report_drugs)
+    report_drugs_cleaned = clean_dataframe(
+        report_drugs
+    )
 
-    reactions_cleaned = clean_dataframe(reactions)
+    reactions_cleaned = clean_dataframe(
+        reactions
+    )
 
     return (
         reports_cleaned,
         report_drugs_cleaned,
-        reactions_cleaned,
+        reactions_cleaned
     )
