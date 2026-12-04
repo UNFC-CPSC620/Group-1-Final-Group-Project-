@@ -7,8 +7,13 @@ import streamlit as st
 
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
+from src.patient_outcomes import summarize_outcomes
 from src.report_filters import FilterOptions, ReportFilter, apply_filters, filter_options
-from src.visualizations import seriousness_classification_chart, seriousness_indicator_chart
+from src.visualizations import (
+    outcome_chart,
+    seriousness_classification_chart,
+    seriousness_indicator_chart,
+)
 
 DISCLAIMER = (
     "Suspected adverse reaction reports do not establish causation, incidence "
@@ -40,7 +45,10 @@ def summarize_selection(path: str, genders, age_range, include_unknown_age, date
     filtered = apply_filters(datasets["reports"], datasets["report_drugs"],
                              datasets["reactions"], criteria)
     overview = build_overview(filtered.reports, filtered.report_drugs, filtered.reactions)
-    return filtered.matched_reports, filtered.total_reports, overview
+    outcomes = None
+    if "OUTCOME_ENG" in filtered.reports.columns:
+        outcomes = summarize_outcomes(filtered.reports)
+    return filtered.matched_reports, filtered.total_reports, overview, outcomes
 
 
 def load_or_stop(path: Path):
@@ -105,7 +113,7 @@ def render_charts(overview: DashboardOverview) -> None:
 
 def render_overview(path: Path) -> None:
     selection = sidebar_filters(options_for(str(path)))
-    matched, total, overview = summarize_selection(str(path), **selection)
+    matched, total, overview, outcomes = summarize_selection(str(path), **selection)
 
     st.caption(DISCLAIMER)
     st.markdown(f"Showing **{matched:,} of {total:,} reports** that match the selected filters.")
@@ -116,6 +124,11 @@ def render_overview(path: Path) -> None:
         st.write(f"Initial receipt dates: {overview.first_received:%d %b %Y} to "
                  f"{overview.last_received:%d %b %Y}")
     render_charts(overview)
+
+    if outcomes is not None:
+        st.subheader("Patient outcomes")
+        st.plotly_chart(outcome_chart(outcomes.table))
+        st.dataframe(outcomes.table, hide_index=True)
 
     st.subheader("Report association")
     st.dataframe(overview.association, hide_index=True)

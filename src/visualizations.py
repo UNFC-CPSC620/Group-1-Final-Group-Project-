@@ -57,3 +57,20 @@ def seriousness_indicator_chart(indicators: pd.DataFrame) -> go.Figure:
     figure.update_layout(title=f"{title} ({total:,} reports)",
                          xaxis_title="Share of distinct reports (%)")
     return figure
+
+
+def outcome_chart(table):
+    total = int(table["denominator"].iloc[0]) if len(table) else 0
+    if total == 0:
+        return _empty_figure("Reported patient outcomes")
+    ordered = table.iloc[::-1]
+    figure = go.Figure(go.Bar(
+        x=list(ordered["reports"]),
+        y=list(ordered["outcome"]),
+        orientation="h",
+        text=[f"{p:.1f}%" for p in ordered["percent"]],
+        textposition="outside",
+    ))
+    figure.update_layout(title=f"Reported patient outcomes ({total:,} reports)",
+                         xaxis_title="Distinct reports")
+    return figure
