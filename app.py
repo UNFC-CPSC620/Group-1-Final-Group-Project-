@@ -7,6 +7,7 @@ import streamlit as st
 
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
+from src.report_filters import ReportFilter, apply_filters, filter_options
 from src.visualizations import seriousness_classification_chart, seriousness_indicator_chart
 
 DISCLAIMER = (
@@ -47,9 +48,43 @@ def render_kpis(overview: DashboardOverview) -> None:
                       help="Share of distinct reports classified as Serious")
 
 
+def sidebar_filters(reports):
+    options = filter_options(reports)
+    st.sidebar.header("Filters")
+    genders = None
+    if options.genders is not None:
+        genders = st.sidebar.multiselect("Gender", options.genders, default=options.genders,
+                                         key="gender_filter")
+    age_range = None
+    include_unknown_age = True
+    if options.min_age is not None:
+        low = int(options.min_age)
+        high = int(options.max_age) + (0 if options.max_age == int(options.max_age) else 1)
+        age_range = st.sidebar.slider("Age (years)", low, high, (low, high), key="age_filter")
+        include_unknown_age = st.sidebar.checkbox("Include reports with unknown age", True,
+                                                  key="unknown_age_filter")
+    date_range = None
+    if options.first_date is not None:
+        first = options.first_date.date()
+        last = options.last_date.date()
+        picked = st.sidebar.date_input("Initial receipt date", (first, last), first, last,
+                                       key="date_filter")
+        if len(picked) == 2:
+            date_range = picked
+    return ReportFilter(genders=genders, age_range=age_range,
+                        include_unknown_age=include_unknown_age, date_range=date_range)
+
+
 def render_overview(datasets) -> None:
-    overview = build_overview(datasets["reports"], datasets["report_drugs"], datasets["reactions"])
+    criteria = sidebar_filters(datasets["reports"])
+    filtered = apply_filters(datasets["reports"], datasets["report_drugs"],
+                             datasets["reactions"], criteria)
+    overview = build_overview(filtered.reports, filtered.report_drugs, filtered.reactions)
     st.caption(DISCLAIMER)
+    st.markdown(f"Showing **{filtered.matched_reports:,} of {filtered.total_reports:,} reports** "
+                "that match the selected filters.")
+    if filtered.is_empty:
+        st.warning("No reports match the selected filters. Widen or reset the filters.")
     render_kpis(overview)
     if overview.first_received is not None:
         st.write(f"Initial receipt dates: {overview.first_received:%d %b %Y} to "
