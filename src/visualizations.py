@@ -59,18 +59,20 @@ def seriousness_indicator_chart(indicators: pd.DataFrame) -> go.Figure:
     return figure
 
 
-def outcome_chart(table):
-    total = int(table["denominator"].iloc[0]) if len(table) else 0
+def outcome_chart(table: pd.DataFrame) -> go.Figure:
+    """Horizontal bars of distinct reports per outcome, first table row on top."""
+    title = "Reported patient outcomes"
+    total = _denominator(table)
     if total == 0:
-        return _empty_figure("Reported patient outcomes")
-    ordered = table.iloc[::-1]
+        return _empty_figure(title)
+    ordered = table.iloc[::-1]  # Plotly draws horizontal bars bottom-up
     figure = go.Figure(go.Bar(
         x=list(ordered["reports"]),
         y=list(ordered["outcome"]),
         orientation="h",
-        text=[f"{p:.1f}%" for p in ordered["percent"]],
+        text=[f"{share:.1f}%" for share in ordered["percent"]],
         textposition="outside",
+        hovertemplate="%{y}: %{x:,} reports (%{text})<extra></extra>",
     ))
-    figure.update_layout(title=f"Reported patient outcomes ({total:,} reports)",
-                         xaxis_title="Distinct reports")
+    figure.update_layout(title=f"{title} ({total:,} reports)", xaxis_title="Distinct reports")
     return figure
