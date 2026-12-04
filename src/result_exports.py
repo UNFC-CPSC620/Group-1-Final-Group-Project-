@@ -1,67 +1,101 @@
-"""CSV exports of aggregated dashboard results (US12)."""
+"""CSV exports of aggregated dashboard results (US12).
+
+Exports are built only from the summary tables the dashboard already shows,
+so they contain no individual reports and automatically follow the filters
+that produced those summaries.
+"""
 
 import pandas as pd
 
+from src.dashboard_overview import DashboardOverview
+from src.patient_outcomes import OutcomeSummary
 
-def export_tables(overview, outcomes, filters):
-    summary_rows = [
-        ("Distinct reports", str(overview.total_reports)),
-        ("Drug records", str(overview.drug_records)),
-        ("Reaction records", str(overview.reaction_records)),
+# Export name -> display title. Shared by the combined CSV and the app's buttons.
+TABLE_TITLES = {
+    "summary": "Summary",
+    "seriousness_classification": "Seriousness classification",
+    "seriousness_criteria": "Seriousness criteria",
+    "report_association": "Report association",
+    "patient_outcomes": "Patient outcomes",
+}
+# Source column -> readable export column, in export order.
+_COLUMN_SPECS = {
+    "seriousness_classification": {"seriousness": "Seriousness",
+                                   "count": "Distinct reports",
+                                   "percent": "Percent of reports"},
+    "seriousness_criteria": {"indicator": "Seriousness criterion",
+                             "positive_count": "Reports meeting criterion",
+                             "positive_percent": "Percent of reports"},
+    "report_association": {"association": "Report association",
+                           "reports": "Distinct reports"},
+    "patient_outcomes": {"outcome": "Patient outcome",
+                         "reports": "Distinct reports",
+                         "percent": "Percent of reports",
+                         "percent_of_known": "Percent of known outcomes"},
+}
+_DECIMALS = 2
+
+
+def _readable(table: pd.DataFrame, name: str) -> pd.DataFrame:
+    spec = _COLUMN_SPECS[name]
+    frame = table[list(spec)].rename(columns=spec).reset_index(drop=True)
+    percent_columns = [column for column in frame.columns if column.startswith("Percent")]
+    frame[percent_columns] = frame[percent_columns].round(_DECIMALS)
+    return frame
+
+
+def _summary(overview: DashboardOverview, filters: dict) -> pd.DataFrame:
+    rows = [
+        ("Distinct reports", overview.total_reports),
+        ("Drug records", overview.drug_records),
+        ("Reaction records", overview.reaction_records),
         ("Drug records per report", f"{overview.drugs_per_report:.2f}"),
         ("Reaction records per report", f"{overview.reactions_per_report:.2f}"),
     ]
     if overview.first_received is not None:
-        summary_rows.append(("First initial receipt date", overview.first_received.strftime("%Y-%m-%d")))
-        summary_rows.append(("Last initial receipt date", overview.last_received.strftime("%Y-%m-%d")))
-    for name, value in filters.items():
-        summary_rows.append((f"Filter: {name}", str(value)))
+        rows += [("First initial receipt date", f"{overview.first_received:%Y-%m-%d}"),
+                 ("Last initial receipt date", f"{overview.last_received:%Y-%m-%d}")]
+    rows += [(f"Filter: {name}", value) for name, value in filters.items()]
+    # Values are stored as text so counts, dates and filter descriptions share a column.
+    return pd.DataFrame([(measure, str(value)) for measure, value in rows],
+                        columns=["Measure", "Value"])
 
-    tables = {}
-    tables["summary"] = pd.DataFrame(summary_rows, columns=["Measure", "Value"])
 
-    c = overview.seriousness.classification
-    tables["seriousness_classification"] = pd.DataFrame({
-        "Seriousness": c["seriousness"],
-        "Distinct reports": c["count"],
-        "Percent of reports": c["percent"].round(2),
-    })
+def export_tables(overview: DashboardOverview, outcomes: OutcomeSummary | None,
+                  filters: dict) -> dict[str, pd.DataFrame]:
+    """Return readable aggregated tables keyed by export name.
 
-    i = overview.seriousness.indicators
-    tables["seriousness_criteria"] = pd.DataFrame({
-        "Seriousness criterion": i["indicator"],
-        "Reports meeting criterion": i["positive_count"],
-        "Percent of reports": i["positive_percent"].round(2),
-    })
-
-    a = overview.association
-    tables["report_association"] = pd.DataFrame({
-        "Report association": a["association"],
-        "Distinct reports": a["reports"],
-    })
-
+    `filters` maps a filter name to a human-readable description of the
+    current selection, recorded in the summary table so an exported file
+    documents how it was produced. The outcome table is included only when
+    outcomes are available. Percentages are rounded to two decimals.
+    """
+    sources = {
+        "seriousness_classification": overview.seriousness.classification,
+        "seriousness_criteria": overview.seriousness.indicators,
+        "report_association": overview.association,
+    }
     if outcomes is not None:
-        o = outcomes.table
-        tables["patient_outcomes"] = pd.DataFrame({
-            "Patient outcome": o["outcome"],
-            "Distinct reports": o["reports"],
-            "Percent of reports": o["percent"].round(2),
-            "Percent of known outcomes": o["percent_of_known"].round(2),
-        })
+        sources["patient_outcomes"] = outcomes.table
+    tables = {"summary": _summary(overview, filters)}
+    tables.update({name: _readable(table, name) for name, table in sources.items()})
     return tables
 
 
-def to_csv_bytes(frame):
-    return frame.to_csv(index=False).encode("utf-8")
+def to_csv_bytes(frame: pd.DataFrame) -> bytes:
+    """CSV without the index, UTF-8 with a BOM so Excel shows accents correctly."""
+    return frame.to_csv(index=False).encode("utf-8-sig")
 
 
-def combined_csv_bytes(tables):
-    rows = []
-    for key, frame in tables.items():
-        title = key.replace("_", " ").capitalize()
-        category = frame.columns[0]
-        for _, row in frame.iterrows():
-            for measure in frame.columns[1:]:
-                rows.append((title, row[category], measure, row[measure]))
-    combined = pd.DataFrame(rows, columns=["Table", "Category", "Measure", "Value"])
+def combined_csv_bytes(tables: dict[str, pd.DataFrame]) -> bytes:
+    """All tables in one long-format CSV: Table, Category, Measure, Value."""
+    parts = []
+    for name, frame in tables.items():
+        # Rename the first column before melting: the summary table already uses
+        # "Measure" and "Value" as its own column names.
+        frame = frame.astype(object).rename(columns={frame.columns[0]: "Category"})
+        long = frame.melt(id_vars="Category", var_name="_measure", value_name="_value")
+        parts.append(long.rename(columns={"_measure": "Measure", "_value": "Value"})
+                     .assign(Table=TABLE_TITLES[name]))
+    combined = pd.concat(parts, ignore_index=True)[["Table", "Category", "Measure", "Value"]]
     return to_csv_bytes(combined)

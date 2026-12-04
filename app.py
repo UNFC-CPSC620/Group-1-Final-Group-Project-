@@ -8,7 +8,7 @@ import streamlit as st
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
 from src.patient_outcomes import OUTCOME_COLUMN, OutcomeSummary, summarize_outcomes
-from src.result_exports import combined_csv_bytes, export_tables, to_csv_bytes
+from src.result_exports import TABLE_TITLES, combined_csv_bytes, export_tables, to_csv_bytes
 from src.report_filters import FilterOptions, ReportFilter, apply_filters, filter_options
 from src.visualizations import (
     outcome_chart,
@@ -122,7 +122,8 @@ def render_outcomes(outcomes: OutcomeSummary) -> None:
                "\"percent_of_known\" compares only reports with a known outcome.")
 
 
-def describe_filters(selection: dict, options: FilterOptions) -> dict:
+def describe_filters(selection: dict) -> dict:
+    """Human-readable filter settings, recorded inside every export."""
     description = {}
     if selection["genders"] is not None:
         description["Gender"] = ", ".join(selection["genders"]) or "None selected"
@@ -136,7 +137,8 @@ def describe_filters(selection: dict, options: FilterOptions) -> dict:
     return description
 
 
-def render_exports(overview, outcomes, description) -> None:
+def render_exports(overview: DashboardOverview, outcomes: OutcomeSummary | None,
+                   description: dict) -> None:
     st.subheader("Export results")
     st.caption("Exports contain aggregated results only (no individual reports) and "
                "reflect the filters currently applied.")
@@ -145,14 +147,12 @@ def render_exports(overview, outcomes, description) -> None:
                        file_name="canada_vigilance_results.csv", mime="text/csv")
     columns = st.columns(len(tables))
     for column, (name, frame) in zip(columns, tables.items()):
-        label = name.replace("_", " ").capitalize()
-        column.download_button(f"{label} (CSV)", to_csv_bytes(frame),
+        column.download_button(f"{TABLE_TITLES[name]} (CSV)", to_csv_bytes(frame),
                                file_name=f"{name}.csv", mime="text/csv")
 
 
 def render_overview(path: Path) -> None:
-    options = options_for(str(path))
-    selection = sidebar_filters(options)
+    selection = sidebar_filters(options_for(str(path)))
     matched, total, overview, outcomes = summarize_selection(str(path), **selection)
 
     st.caption(DISCLAIMER)
@@ -173,7 +173,7 @@ def render_overview(path: Path) -> None:
     with st.expander("Data quality"):
         st.write(f"Rows with invalid report IDs: {overview.seriousness.invalid_id_rows:,}")
         st.write(f"Duplicate report ID rows: {overview.seriousness.duplicate_id_rows:,}")
-    render_exports(overview, outcomes, describe_filters(selection, options))
+    render_exports(overview, outcomes, describe_filters(selection))
 
 
 def render_about() -> None:
