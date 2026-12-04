@@ -1,14 +1,29 @@
-"""Report-level overview indicators for the dashboard landing page (US05)."""
+"""Report-level overview indicators for the dashboard landing page (US05).
+
+Every count is based on distinct, valid REPORT_IDs so that the one-to-many
+relationship between reports, drugs and reactions never inflates totals.
+"""
 
 from dataclasses import dataclass
 
 import pandas as pd
 
-from src.seriousness import SeriousnessSummary, summarize_seriousness
+# Reuse the identifier rules already reviewed in US04 rather than keeping a
+# second copy; issue #49 tracks moving them into one shared helper.
+from src.seriousness import SeriousnessSummary, _canonical_ids, summarize_seriousness
+
+_ASSOCIATIONS = ("Both drugs and reactions", "Drugs only", "Reactions only", "Neither")
+_DATE_FORMATS = (
+    (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{2}", "%d-%b-%y"),      # source style: 05-JAN-24
+    (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{4}", "%d-%b-%Y"),
+    (r"[0-9]{4}-[0-9]{2}-[0-9]{2}.*", "ISO8601"),        # cleaned or exported data
+)
 
 
 @dataclass
 class DashboardOverview:
+    """Headline indicators for the overview page."""
+
     total_reports: int
     drug_records: int
     reaction_records: int
@@ -20,73 +35,65 @@ class DashboardOverview:
     seriousness: SeriousnessSummary
 
 
-def _ids(values):
+def parse_receipt_dates(values: pd.Series) -> pd.Series:
+    """Parse DATINTRECEIVED strings; unrecognized or missing values become NaT."""
     text = values.astype("string").str.strip()
-    valid = text.str.fullmatch(r"[+]?[0-9]+(?:\.0+)?", na=False)
-    canonical = (text.str.replace(r"^\+", "", regex=True)
-                 .str.replace(r"\.0+$", "", regex=True)
-                 .str.lstrip("0"))
-    return canonical.where(valid & canonical.ne("").fillna(False))
+    parsed = pd.Series(pd.NaT, index=text.index, dtype="datetime64[ns]")
+    for pattern, fmt in _DATE_FORMATS:
+        mask = text.str.fullmatch(pattern, na=False)
+        parsed[mask] = pd.to_datetime(text[mask], format=fmt, errors="coerce")
+    return parsed.dt.normalize()
 
 
-def _dates(values):
-    text = values.astype("string").str.strip()
-    result = pd.Series(pd.NaT, index=text.index, dtype="datetime64[ns]")
-    mask = text.str.fullmatch(r"[0-9]{2}-[A-Za-z]{3}-[0-9]{2}", na=False)
-    result[mask] = pd.to_datetime(text[mask], format="%d-%b-%y", errors="coerce")
-    mask = text.str.fullmatch(r"[0-9]{2}-[A-Za-z]{3}-[0-9]{4}", na=False)
-    result[mask] = pd.to_datetime(text[mask], format="%d-%b-%Y", errors="coerce")
-    mask = text.str.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}.*", na=False)
-    result[mask] = pd.to_datetime(text[mask], format="ISO8601", errors="coerce")
-    return result
+def _require_report_id(**frames: pd.DataFrame) -> None:
+    for name, frame in frames.items():
+        if "REPORT_ID" not in frame.columns:
+            raise ValueError(f"{name} is missing required column REPORT_ID")
 
 
-def build_overview(reports, report_drugs, reactions):
-    """Summarize the supplied tables using distinct report identifiers."""
-    if "REPORT_ID" not in reports.columns:
-        raise ValueError("reports is missing required column REPORT_ID")
-    if "REPORT_ID" not in report_drugs.columns:
-        raise ValueError("report_drugs is missing required column REPORT_ID")
-    if "REPORT_ID" not in reactions.columns:
-        raise ValueError("reactions is missing required column REPORT_ID")
+def _distinct_ids(frame: pd.DataFrame) -> pd.Index:
+    # Object dtype keeps isin on a hash table; Arrow-backed strings are much slower here.
+    return pd.Index(_canonical_ids(frame["REPORT_ID"]).dropna().unique(), dtype=object)
 
-    report_ids = set(_ids(reports["REPORT_ID"]).dropna())
-    drug_ids = set(_ids(report_drugs["REPORT_ID"]).dropna()) & report_ids
-    reaction_ids = set(_ids(reactions["REPORT_ID"]).dropna()) & report_ids
+
+def _association_table(report_ids: pd.Index, drug_ids: pd.Index,
+                       reaction_ids: pd.Index) -> pd.DataFrame:
+    """Classify each known report once; child rows for unknown reports are ignored."""
+    has_drug = report_ids.isin(drug_ids)
+    has_reaction = report_ids.isin(reaction_ids)
+    counts = [int((has_drug & has_reaction).sum()), int((has_drug & ~has_reaction).sum()),
+              int((~has_drug & has_reaction).sum()), int((~has_drug & ~has_reaction).sum())]
+    return pd.DataFrame({"association": _ASSOCIATIONS, "reports": counts})
+
+
+def _receipt_range(reports: pd.DataFrame):
+    if "DATINTRECEIVED" not in reports.columns:
+        return None, None
+    dates = parse_receipt_dates(reports["DATINTRECEIVED"]).dropna()
+    return (dates.min(), dates.max()) if len(dates) else (None, None)
+
+
+def build_overview(reports: pd.DataFrame, report_drugs: pd.DataFrame,
+                   reactions: pd.DataFrame) -> DashboardOverview:
+    """Summarize the supplied (complete or filtered) tables without modifying them.
+
+    Raise ValueError if any table lacks REPORT_ID. Averages divide record
+    counts by distinct reports and are zero when there are no reports.
+    """
+    _require_report_id(reports=reports, report_drugs=report_drugs, reactions=reactions)
+    report_ids = _distinct_ids(reports)
     total = len(report_ids)
-
-    both = len(drug_ids & reaction_ids)
-    drugs_only = len(drug_ids - reaction_ids)
-    reactions_only = len(reaction_ids - drug_ids)
-    neither = total - both - drugs_only - reactions_only
-    association = pd.DataFrame({
-        "association": ["Both drugs and reactions", "Drugs only", "Reactions only", "Neither"],
-        "reports": [both, drugs_only, reactions_only, neither],
-    })
-
-    if total:
-        drugs_per_report = len(report_drugs) / total
-        reactions_per_report = len(reactions) / total
-    else:
-        drugs_per_report = 0
-        reactions_per_report = 0
-
-    first = None
-    last = None
-    if "DATINTRECEIVED" in reports.columns:
-        dates = _dates(reports["DATINTRECEIVED"]).dropna()
-        if len(dates):
-            first = dates.min()
-            last = dates.max()
+    first, last = _receipt_range(reports)
 
     return DashboardOverview(
         total_reports=total,
         drug_records=len(report_drugs),
         reaction_records=len(reactions),
-        drugs_per_report=drugs_per_report,
-        reactions_per_report=reactions_per_report,
+        drugs_per_report=len(report_drugs) / total if total else 0.0,
+        reactions_per_report=len(reactions) / total if total else 0.0,
         first_received=first,
         last_received=last,
-        association=association,
+        association=_association_table(report_ids, _distinct_ids(report_drugs),
+                                       _distinct_ids(reactions)),
         seriousness=summarize_seriousness(reports),
     )

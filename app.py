@@ -1,9 +1,11 @@
+"""Streamlit entry point: python -m streamlit run app.py"""
+
 import os
 from pathlib import Path
 
 import streamlit as st
 
-from src.dashboard_overview import build_overview
+from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
 from src.visualizations import seriousness_classification_chart, seriousness_indicator_chart
 
@@ -11,41 +13,44 @@ DISCLAIMER = (
     "Suspected adverse reaction reports do not establish causation, incidence "
     "or individual risk. Counts reflect reporting activity only."
 )
-
-st.set_page_config(page_title="Canada Vigilance Analytics", layout="wide")
-st.title("Canada Vigilance Adverse Reaction Analytics Tool")
-
-data_dir = Path(os.environ.get("CV_DATA_DIR", Path(__file__).parent / "data"))
+PAGES = ("Overview", "About the data")
+# CV_DATA_DIR lets tests (and teammates) point the app at another folder.
+DATA_DIR = Path(os.environ.get("CV_DATA_DIR", Path(__file__).parent / "data"))
 
 
 @st.cache_data(show_spinner="Loading Canada Vigilance data...")
-def load(path):
+def load(path: str):
     return load_datasets(Path(path))
 
 
-page = st.sidebar.radio("Navigation", ["Overview", "About the data"])
-
-try:
-    datasets = load(str(data_dir))
-except FileNotFoundError as error:
-    st.error(f"Data files not found in {data_dir}. Place reports.csv, report_drugs.csv "
-             f"and reactions.csv in the data folder. ({error})")
+def load_or_stop(path: Path):
+    """Load the CSVs or show actionable guidance and stop this run."""
+    try:
+        return load(str(path))
+    except FileNotFoundError as error:
+        st.error(f"Data files not found in {path}. Place reports.csv, report_drugs.csv "
+                 f"and reactions.csv in the data folder. ({error})")
+    except ValueError as error:
+        st.error(f"The data files could not be validated: {error}")
     st.stop()
-except ValueError as error:
-    st.error(f"The data files could not be validated: {error}")
-    st.stop()
 
-if page == "Overview":
+
+def render_kpis(overview: DashboardOverview) -> None:
+    serious = overview.seriousness.classification.set_index("seriousness")
+    columns = st.columns(4)
+    columns[0].metric("Distinct reports", f"{overview.total_reports:,}")
+    columns[1].metric("Drug records", f"{overview.drug_records:,}",
+                      help=f"{overview.drugs_per_report:.2f} per report")
+    columns[2].metric("Reaction records", f"{overview.reaction_records:,}",
+                      help=f"{overview.reactions_per_report:.2f} per report")
+    columns[3].metric("Serious reports", f"{serious.loc['Serious', 'percent']:.1f}%",
+                      help="Share of distinct reports classified as Serious")
+
+
+def render_overview(datasets) -> None:
     overview = build_overview(datasets["reports"], datasets["report_drugs"], datasets["reactions"])
     st.caption(DISCLAIMER)
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Distinct reports", f"{overview.total_reports:,}")
-    c2.metric("Drug records", f"{overview.drug_records:,}")
-    c3.metric("Reaction records", f"{overview.reaction_records:,}")
-    serious = overview.seriousness.classification.set_index("seriousness")
-    c4.metric("Serious reports", f"{serious.loc['Serious', 'percent']:.1f}%")
-
+    render_kpis(overview)
     if overview.first_received is not None:
         st.write(f"Initial receipt dates: {overview.first_received:%d %b %Y} to "
                  f"{overview.last_received:%d %b %Y}")
@@ -53,10 +58,16 @@ if page == "Overview":
     left, right = st.columns(2)
     left.plotly_chart(seriousness_classification_chart(overview.seriousness.classification))
     right.plotly_chart(seriousness_indicator_chart(overview.seriousness.indicators))
+    st.caption("Seriousness criteria can overlap, so their shares do not add up to 100%.")
 
     st.subheader("Report association")
     st.dataframe(overview.association, hide_index=True)
-else:
+    with st.expander("Data quality"):
+        st.write(f"Rows with invalid report IDs: {overview.seriousness.invalid_id_rows:,}")
+        st.write(f"Duplicate report ID rows: {overview.seriousness.duplicate_id_rows:,}")
+
+
+def render_about() -> None:
     st.header("About the data")
     st.markdown(
         "Data come from Health Canada's Canada Vigilance program for reports initially "
@@ -64,3 +75,14 @@ else:
         "so all counts here use distinct report identifiers."
     )
     st.info(DISCLAIMER)
+
+
+st.set_page_config(page_title="Canada Vigilance Analytics", layout="wide")
+st.title("Canada Vigilance Adverse Reaction Analytics Tool")
+page = st.sidebar.radio("Navigation", PAGES)
+datasets = load_or_stop(DATA_DIR)
+
+if page == "Overview":
+    render_overview(datasets)
+else:
+    render_about()
