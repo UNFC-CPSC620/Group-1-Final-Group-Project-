@@ -2,7 +2,8 @@ import pandas as pd
 import pytest
 
 from src.analytics import analyze_drug_involvement
-
+from src.data_loader import load_datasets
+from src.data_cleaning import clean_datasets
 
 @pytest.fixture
 def drug_data():
