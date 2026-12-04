@@ -7,7 +7,7 @@ import streamlit as st
 
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
-from src.report_filters import ReportFilter, apply_filters, filter_options
+from src.report_filters import FilterOptions, ReportFilter, apply_filters, filter_options
 from src.visualizations import seriousness_classification_chart, seriousness_indicator_chart
 
 DISCLAIMER = (
@@ -24,6 +24,25 @@ def load(path: str):
     return load_datasets(Path(path))
 
 
+@st.cache_resource(show_spinner=False)
+def options_for(path: str) -> FilterOptions:
+    return filter_options(load(path)["reports"])
+
+
+# Cached by the selected criteria (cheap to hash) rather than by the DataFrames,
+# so returning to an earlier selection is instant on the full dataset.
+@st.cache_resource(show_spinner="Updating results...", max_entries=32)
+def summarize_selection(path: str, genders, age_range, include_unknown_age, date_range):
+    datasets = load(path)
+    criteria = ReportFilter(genders=None if genders is None else list(genders),
+                            age_range=age_range, include_unknown_age=include_unknown_age,
+                            date_range=date_range)
+    filtered = apply_filters(datasets["reports"], datasets["report_drugs"],
+                             datasets["reactions"], criteria)
+    overview = build_overview(filtered.reports, filtered.report_drugs, filtered.reactions)
+    return filtered.matched_reports, filtered.total_reports, overview
+
+
 def load_or_stop(path: Path):
     """Load the CSVs or show actionable guidance and stop this run."""
     try:
@@ -34,6 +53,35 @@ def load_or_stop(path: Path):
     except ValueError as error:
         st.error(f"The data files could not be validated: {error}")
     st.stop()
+
+
+def _age_bounds(options: FilterOptions) -> tuple[int, int]:
+    low, high = int(options.min_age), int(options.max_age)
+    return low, high if high == options.max_age else high + 1
+
+
+def sidebar_filters(options: FilterOptions) -> dict:
+    """Draw only the filters the data supports and return the selection."""
+    st.sidebar.header("Filters")
+    selection = {"genders": None, "age_range": None, "include_unknown_age": True,
+                 "date_range": None}
+    if options.genders is not None:
+        selection["genders"] = tuple(st.sidebar.multiselect(
+            "Gender", options.genders, default=options.genders, key="gender_filter"))
+    if options.min_age is not None:
+        low, high = _age_bounds(options)
+        selection["age_range"] = st.sidebar.slider("Age (years)", low, high, (low, high),
+                                                   key="age_filter")
+        selection["include_unknown_age"] = st.sidebar.checkbox(
+            "Include reports with unknown age", True, key="unknown_age_filter")
+    if options.first_date is not None:
+        first, last = options.first_date.date(), options.last_date.date()
+        picked = st.sidebar.date_input("Initial receipt date", (first, last), first, last,
+                                       key="date_filter")
+        # While a user is choosing a new range the widget briefly holds one date.
+        if len(picked) == 2:
+            selection["date_range"] = tuple(picked)
+    return selection
 
 
 def render_kpis(overview: DashboardOverview) -> None:
@@ -48,52 +96,26 @@ def render_kpis(overview: DashboardOverview) -> None:
                       help="Share of distinct reports classified as Serious")
 
 
-def sidebar_filters(reports):
-    options = filter_options(reports)
-    st.sidebar.header("Filters")
-    genders = None
-    if options.genders is not None:
-        genders = st.sidebar.multiselect("Gender", options.genders, default=options.genders,
-                                         key="gender_filter")
-    age_range = None
-    include_unknown_age = True
-    if options.min_age is not None:
-        low = int(options.min_age)
-        high = int(options.max_age) + (0 if options.max_age == int(options.max_age) else 1)
-        age_range = st.sidebar.slider("Age (years)", low, high, (low, high), key="age_filter")
-        include_unknown_age = st.sidebar.checkbox("Include reports with unknown age", True,
-                                                  key="unknown_age_filter")
-    date_range = None
-    if options.first_date is not None:
-        first = options.first_date.date()
-        last = options.last_date.date()
-        picked = st.sidebar.date_input("Initial receipt date", (first, last), first, last,
-                                       key="date_filter")
-        if len(picked) == 2:
-            date_range = picked
-    return ReportFilter(genders=genders, age_range=age_range,
-                        include_unknown_age=include_unknown_age, date_range=date_range)
+def render_charts(overview: DashboardOverview) -> None:
+    left, right = st.columns(2)
+    left.plotly_chart(seriousness_classification_chart(overview.seriousness.classification))
+    right.plotly_chart(seriousness_indicator_chart(overview.seriousness.indicators))
+    st.caption("Seriousness criteria can overlap, so their shares do not add up to 100%.")
 
 
-def render_overview(datasets) -> None:
-    criteria = sidebar_filters(datasets["reports"])
-    filtered = apply_filters(datasets["reports"], datasets["report_drugs"],
-                             datasets["reactions"], criteria)
-    overview = build_overview(filtered.reports, filtered.report_drugs, filtered.reactions)
+def render_overview(path: Path) -> None:
+    selection = sidebar_filters(options_for(str(path)))
+    matched, total, overview = summarize_selection(str(path), **selection)
+
     st.caption(DISCLAIMER)
-    st.markdown(f"Showing **{filtered.matched_reports:,} of {filtered.total_reports:,} reports** "
-                "that match the selected filters.")
-    if filtered.is_empty:
+    st.markdown(f"Showing **{matched:,} of {total:,} reports** that match the selected filters.")
+    if matched == 0:
         st.warning("No reports match the selected filters. Widen or reset the filters.")
     render_kpis(overview)
     if overview.first_received is not None:
         st.write(f"Initial receipt dates: {overview.first_received:%d %b %Y} to "
                  f"{overview.last_received:%d %b %Y}")
-
-    left, right = st.columns(2)
-    left.plotly_chart(seriousness_classification_chart(overview.seriousness.classification))
-    right.plotly_chart(seriousness_indicator_chart(overview.seriousness.indicators))
-    st.caption("Seriousness criteria can overlap, so their shares do not add up to 100%.")
+    render_charts(overview)
 
     st.subheader("Report association")
     st.dataframe(overview.association, hide_index=True)
@@ -107,7 +129,8 @@ def render_about() -> None:
     st.markdown(
         "Data come from Health Canada's Canada Vigilance program for reports initially "
         "received in 2024-2025. Each report can list several drugs and several reactions, "
-        "so all counts here use distinct report identifiers."
+        "so all counts here use distinct report identifiers. Filters keep or drop whole "
+        "reports, and every percentage uses the reports that match the current filters."
     )
     st.info(DISCLAIMER)
 
@@ -115,9 +138,9 @@ def render_about() -> None:
 st.set_page_config(page_title="Canada Vigilance Analytics", layout="wide")
 st.title("Canada Vigilance Adverse Reaction Analytics Tool")
 page = st.sidebar.radio("Navigation", PAGES)
-datasets = load_or_stop(DATA_DIR)
+load_or_stop(DATA_DIR)
 
 if page == "Overview":
-    render_overview(datasets)
+    render_overview(DATA_DIR)
 else:
     render_about()
