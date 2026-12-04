@@ -10,9 +10,9 @@ def _normalize_report_ids(values: pd.Series) -> pd.Series:
     Preserve REPORT_ID values as nullable strings.
 
     Accept positive integer IDs, including strings such as
-    '7', '+7', '0007' and '7.0'.
+    '7', '+7', '0007', and '7.0', while preserving leading zeroes.
 
-    Reject missing, zero, negative, malformed, Unicode-digit
+    Reject missing, zero, negative, malformed, Unicode-digit,
     and floating-point values.
     """
 
@@ -43,10 +43,8 @@ def _normalize_report_ids(values: pd.Series) -> pd.Series:
         if "." in text:
             text = text.split(".", maxsplit=1)[0]
 
-        canonical_id = text.lstrip("0")
-
-        if canonical_id:
-            normalized_values.append(canonical_id)
+        if text and any(char != "0" for char in text):
+            normalized_values.append(text)
         else:
             normalized_values.append(pd.NA)
 
@@ -173,7 +171,7 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     - Validate input.
     - Normalize column names while preserving capitalization.
     - Reject duplicate and ambiguous column names.
-    - Normalize REPORT_ID before other cleaning operations.
+    - Preserve REPORT_ID as a nullable string.
     - Trim text values.
     - Convert empty strings to missing values.
     - Validate AGE.
