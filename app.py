@@ -96,10 +96,12 @@ def render_kpis(overview: DashboardOverview) -> None:
     serious = overview.seriousness.classification.set_index("seriousness")
     columns = st.columns(4)
     columns[0].metric("Distinct reports", f"{overview.total_reports:,}")
-    columns[1].metric("Drug records", f"{overview.drug_records:,}",
-                      help=f"{overview.drugs_per_report:.2f} per report")
-    columns[2].metric("Reaction records", f"{overview.reaction_records:,}",
-                      help=f"{overview.reactions_per_report:.2f} per report")
+    columns[1].metric("Drug records", f"{overview.linked_drug_records:,}",
+                      help=f"Rows linked to a known report; {overview.drugs_per_report:.2f} per "
+                           f"report. {overview.unlinked_drug_records:,} unlinked rows excluded.")
+    columns[2].metric("Reaction records", f"{overview.linked_reaction_records:,}",
+                      help=f"Rows linked to a known report; {overview.reactions_per_report:.2f} per "
+                           f"report. {overview.unlinked_reaction_records:,} unlinked rows excluded.")
     columns[3].metric("Serious reports", f"{serious.loc['Serious', 'percent']:.1f}%",
                       help="Share of distinct reports classified as Serious")
 
@@ -143,6 +145,9 @@ def render_overview(path: Path) -> None:
     with st.expander("Data quality"):
         st.write(f"Rows with invalid report IDs: {overview.seriousness.invalid_id_rows:,}")
         st.write(f"Duplicate report ID rows: {overview.seriousness.duplicate_id_rows:,}")
+        st.write(f"Drug rows not linked to a known report: {overview.unlinked_drug_records:,}")
+        st.write(f"Reaction rows not linked to a known report: "
+                 f"{overview.unlinked_reaction_records:,}")
 
 
 def render_about() -> None:
@@ -150,7 +155,9 @@ def render_about() -> None:
     st.markdown(
         "Data come from Health Canada's Canada Vigilance program for reports initially "
         "received in 2024-2025. Each report can list several drugs and several reactions, "
-        "so all counts here use distinct report identifiers. Filters keep or drop whole "
+        "so report counts use distinct report identifiers. Drug and reaction records count "
+        "rows linked to a known report; rows whose report ID is missing or not in the "
+        "reports file are excluded and shown under Data quality. Filters keep or drop whole "
         "reports, and every percentage uses the reports that match the current filters."
     )
     st.info(DISCLAIMER)

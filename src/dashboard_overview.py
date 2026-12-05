@@ -25,14 +25,24 @@ class DashboardOverview:
     """Headline indicators for the overview page."""
 
     total_reports: int
-    drug_records: int
+    drug_records: int              # every row supplied, including unlinked rows
     reaction_records: int
-    drugs_per_report: float
+    linked_drug_records: int       # rows whose REPORT_ID matches a known report
+    linked_reaction_records: int
+    drugs_per_report: float        # linked records / distinct reports
     reactions_per_report: float
     first_received: pd.Timestamp | None
     last_received: pd.Timestamp | None
     association: pd.DataFrame
     seriousness: SeriousnessSummary
+
+    @property
+    def unlinked_drug_records(self) -> int:
+        return self.drug_records - self.linked_drug_records
+
+    @property
+    def unlinked_reaction_records(self) -> int:
+        return self.reaction_records - self.linked_reaction_records
 
 
 def parse_receipt_dates(values: pd.Series) -> pd.Series:
@@ -56,6 +66,12 @@ def _distinct_ids(frame: pd.DataFrame) -> pd.Index:
     return pd.Index(_canonical_ids(frame["REPORT_ID"]).dropna().unique(), dtype=object)
 
 
+def _child_links(frame: pd.DataFrame, report_ids: pd.Index) -> tuple[pd.Index, int]:
+    """Normalize a child table's IDs once: its distinct IDs and its linked row count."""
+    ids = _canonical_ids(frame["REPORT_ID"]).astype(object)
+    return pd.Index(ids.dropna().unique(), dtype=object), int(ids.isin(report_ids).sum())
+
+
 def _association_table(report_ids: pd.Index, drug_ids: pd.Index,
                        reaction_ids: pd.Index) -> pd.DataFrame:
     """Classify each known report once; child rows for unknown reports are ignored."""
@@ -77,23 +93,28 @@ def build_overview(reports: pd.DataFrame, report_drugs: pd.DataFrame,
                    reactions: pd.DataFrame) -> DashboardOverview:
     """Summarize the supplied (complete or filtered) tables without modifying them.
 
-    Raise ValueError if any table lacks REPORT_ID. Averages divide record
-    counts by distinct reports and are zero when there are no reports.
+    Raise ValueError if any table lacks REPORT_ID. Raw record totals keep
+    every supplied row; linked totals keep only rows whose REPORT_ID matches a
+    known report (orphan and missing keys are excluded). Averages divide
+    linked records by distinct reports and are zero when there are no reports.
     """
     _require_report_id(reports=reports, report_drugs=report_drugs, reactions=reactions)
     report_ids = _distinct_ids(reports)
     total = len(report_ids)
     first, last = _receipt_range(reports)
+    drug_ids, linked_drugs = _child_links(report_drugs, report_ids)
+    reaction_ids, linked_reactions = _child_links(reactions, report_ids)
 
     return DashboardOverview(
         total_reports=total,
         drug_records=len(report_drugs),
         reaction_records=len(reactions),
-        drugs_per_report=len(report_drugs) / total if total else 0.0,
-        reactions_per_report=len(reactions) / total if total else 0.0,
+        linked_drug_records=linked_drugs,
+        linked_reaction_records=linked_reactions,
+        drugs_per_report=linked_drugs / total if total else 0.0,
+        reactions_per_report=linked_reactions / total if total else 0.0,
         first_received=first,
         last_received=last,
-        association=_association_table(report_ids, _distinct_ids(report_drugs),
-                                       _distinct_ids(reactions)),
+        association=_association_table(report_ids, drug_ids, reaction_ids),
         seriousness=summarize_seriousness(reports),
     )

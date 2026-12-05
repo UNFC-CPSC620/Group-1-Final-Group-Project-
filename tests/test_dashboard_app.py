@@ -58,6 +58,15 @@ def test_sidebar_navigation_offers_overview_and_about_pages(monkeypatch, data_di
     assert not app.exception
 
 
+def test_about_page_explains_how_drug_and_reaction_records_are_counted(monkeypatch, data_dir):
+    app = run_app(monkeypatch, data_dir)
+    app.sidebar.radio[0].set_value("About the data").run()
+    text = " ".join(item.value for item in app.markdown).lower()
+
+    assert "rows" in text
+    assert "linked" in text
+
+
 def test_missing_data_files_show_guidance_instead_of_crashing(monkeypatch, tmp_path):
     app = run_app(monkeypatch, tmp_path)
 
