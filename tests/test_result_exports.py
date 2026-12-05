@@ -125,3 +125,17 @@ def test_combined_export_labels_each_row_with_its_table(datasets):
                                       "Seriousness criteria", "Report association",
                                       "Patient outcomes"}
     assert "REPORT_ID" not in combined.columns
+
+
+def test_summary_reports_linked_record_counts_and_unlinked_rows():
+    from src.dashboard_overview import build_overview
+
+    reports = reports_frame({"REPORT_ID": "7", "SERIOUSNESS_CODE": "01"})
+    overview = build_overview(reports, drugs_frame((1, "7"), (2, "999")),
+                              reactions_frame((10, "0007"),))
+    summary = exports().export_tables(overview, None, {})["summary"].set_index("Measure")["Value"]
+
+    assert summary["Drug records (linked to a report)"] == "1"
+    assert summary["Unlinked drug rows"] == "1"
+    assert summary["Reaction records (linked to a report)"] == "1"
+    assert summary["Unlinked reaction rows"] == "0"

@@ -47,8 +47,10 @@ def _readable(table: pd.DataFrame, name: str) -> pd.DataFrame:
 def _summary(overview: DashboardOverview, filters: dict) -> pd.DataFrame:
     rows = [
         ("Distinct reports", overview.total_reports),
-        ("Drug records", overview.drug_records),
-        ("Reaction records", overview.reaction_records),
+        ("Drug records (linked to a report)", overview.linked_drug_records),
+        ("Reaction records (linked to a report)", overview.linked_reaction_records),
+        ("Unlinked drug rows", overview.unlinked_drug_records),
+        ("Unlinked reaction rows", overview.unlinked_reaction_records),
         ("Drug records per report", f"{overview.drugs_per_report:.2f}"),
         ("Reaction records per report", f"{overview.reactions_per_report:.2f}"),
     ]
