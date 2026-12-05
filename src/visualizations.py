@@ -1,1 +1,59 @@
-"""visualizations module. Implementation pending."""
+"""Plotly figures for the Streamlit dashboard.
+
+Figures take the tables produced by the analytical modules and never
+recompute counts, so the charts always agree with the tested summaries.
+"""
+
+import pandas as pd
+import plotly.graph_objects as go
+
+EMPTY_MESSAGE = "No reports match the current selection"
+
+
+def _denominator(table: pd.DataFrame) -> int:
+    return int(table["denominator"].iloc[0]) if len(table) else 0
+
+
+def _empty_figure(title: str) -> go.Figure:
+    figure = go.Figure()
+    figure.add_annotation(text=EMPTY_MESSAGE, showarrow=False, font={"size": 16})
+    figure.update_layout(title=f"{title} (0 reports)",
+                         xaxis={"visible": False}, yaxis={"visible": False})
+    return figure
+
+
+def seriousness_classification_chart(classification: pd.DataFrame) -> go.Figure:
+    """Vertical bars for Serious / Not Serious / Unknown in the given order."""
+    title = "Seriousness classification"
+    total = _denominator(classification)
+    if total == 0:
+        return _empty_figure(title)
+    figure = go.Figure(go.Bar(
+        x=list(classification["seriousness"]),
+        y=list(classification["count"]),
+        text=[f"{share:.1f}%" for share in classification["percent"]],
+        textposition="outside",
+        hovertemplate="%{x}: %{y:,} reports (%{text})<extra></extra>",
+    ))
+    figure.update_layout(title=f"{title} ({total:,} reports)", yaxis_title="Distinct reports")
+    return figure
+
+
+def seriousness_indicator_chart(indicators: pd.DataFrame) -> go.Figure:
+    """Horizontal bars of the share of reports meeting each criterion (can overlap)."""
+    title = "Reports meeting each seriousness criterion"
+    total = _denominator(indicators)
+    if total == 0:
+        return _empty_figure(title)
+    ordered = indicators.sort_values("positive_percent")
+    figure = go.Figure(go.Bar(
+        x=list(ordered["positive_percent"]),
+        y=list(ordered["indicator"]),
+        orientation="h",
+        text=[f"{count:,}" for count in ordered["positive_count"]],
+        textposition="outside",
+        hovertemplate="%{y}: %{x:.1f}% (%{text} reports)<extra></extra>",
+    ))
+    figure.update_layout(title=f"{title} ({total:,} reports)",
+                         xaxis_title="Share of distinct reports (%)")
+    return figure
