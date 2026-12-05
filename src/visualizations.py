@@ -8,10 +8,16 @@ import pandas as pd
 import plotly.graph_objects as go
 
 EMPTY_MESSAGE = "No reports match the current selection"
+# Extra axis room so labels printed outside the longest bar are never cut off.
+_LABEL_HEADROOM = 1.2
 
 
 def _denominator(table: pd.DataFrame) -> int:
     return int(table["denominator"].iloc[0]) if len(table) else 0
+
+
+def _axis_range(values) -> list[float]:
+    return [0, max(float(max(values, default=0)), 1.0) * _LABEL_HEADROOM]
 
 
 def _empty_figure(title: str) -> go.Figure:
@@ -33,9 +39,11 @@ def seriousness_classification_chart(classification: pd.DataFrame) -> go.Figure:
         y=list(classification["count"]),
         text=[f"{share:.1f}%" for share in classification["percent"]],
         textposition="outside",
+        cliponaxis=False,
         hovertemplate="%{x}: %{y:,} reports (%{text})<extra></extra>",
     ))
-    figure.update_layout(title=f"{title} ({total:,} reports)", yaxis_title="Distinct reports")
+    figure.update_layout(title=f"{title} ({total:,} reports)", yaxis_title="Distinct reports",
+                         yaxis_range=_axis_range(classification["count"]))
     return figure
 
 
@@ -52,10 +60,12 @@ def seriousness_indicator_chart(indicators: pd.DataFrame) -> go.Figure:
         orientation="h",
         text=[f"{count:,}" for count in ordered["positive_count"]],
         textposition="outside",
+        cliponaxis=False,
         hovertemplate="%{y}: %{x:.1f}% (%{text} reports)<extra></extra>",
     ))
     figure.update_layout(title=f"{title} ({total:,} reports)",
-                         xaxis_title="Share of distinct reports (%)")
+                         xaxis_title="Share of distinct reports (%)",
+                         xaxis_range=_axis_range(ordered["positive_percent"]))
     return figure
 
 
@@ -72,7 +82,9 @@ def outcome_chart(table: pd.DataFrame) -> go.Figure:
         orientation="h",
         text=[f"{share:.1f}%" for share in ordered["percent"]],
         textposition="outside",
+        cliponaxis=False,
         hovertemplate="%{y}: %{x:,} reports (%{text})<extra></extra>",
     ))
-    figure.update_layout(title=f"{title} ({total:,} reports)", xaxis_title="Distinct reports")
+    figure.update_layout(title=f"{title} ({total:,} reports)", xaxis_title="Distinct reports",
+                         xaxis_range=_axis_range(ordered["reports"]))
     return figure
