@@ -139,3 +139,19 @@ def test_summary_reports_linked_record_counts_and_unlinked_rows():
     assert summary["Unlinked drug rows"] == "1"
     assert summary["Reaction records (linked to a report)"] == "1"
     assert summary["Unlinked reaction rows"] == "0"
+
+
+def test_filter_description_records_undated_and_unknown_age_choices():
+    # Review on #59: exports must say whether undated reports were kept.
+    describe = exports().describe_filters
+    selection = {"genders": ("Female",), "age_range": (18, 65), "include_unknown_age": False,
+                 "date_range": ("2024-01-01", "2024-12-31"), "include_undated": True}
+
+    description = describe(selection)
+
+    assert description["Gender"] == "Female"
+    assert description["Age (years)"] == "18-65, unknown age excluded"
+    assert description["Initial receipt date"] == ("2024-01-01 to 2024-12-31, "
+                                                   "reports without a date included")
+    assert describe({**selection, "include_undated": False})["Initial receipt date"].endswith(
+        "reports without a date excluded")
