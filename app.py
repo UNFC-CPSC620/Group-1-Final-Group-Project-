@@ -7,9 +7,14 @@ import streamlit as st
 
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
+from src.patient_outcomes import OUTCOME_COLUMN, OutcomeSummary, summarize_outcomes
 from src.report_filters import (FilterOptions, ReportFilter, apply_filters, filter_options,
                                 quality_counts, quality_table)
-from src.visualizations import seriousness_classification_chart, seriousness_indicator_chart
+from src.visualizations import (
+    outcome_chart,
+    seriousness_classification_chart,
+    seriousness_indicator_chart,
+)
 
 DISCLAIMER = (
     "Suspected adverse reaction reports do not establish causation, incidence "
@@ -48,8 +53,11 @@ def summarize_selection(path: str, genders, age_range, include_unknown_age, date
                             date_range=date_range, include_undated=include_undated)
     filtered = apply_filters(*tables, criteria)
     overview = build_overview(filtered.reports, filtered.report_drugs, filtered.reactions)
+    # Outcomes are optional so the page still works on extracts without the column.
+    outcomes = (summarize_outcomes(filtered.reports)
+                if OUTCOME_COLUMN in filtered.reports.columns else None)
     quality = quality_table(*tables, filtered, source_counts=source_quality(path))
-    return filtered.matched_reports, filtered.total_reports, overview, quality
+    return filtered.matched_reports, filtered.total_reports, overview, outcomes, quality
 
 
 def load_or_stop(path: Path):
@@ -127,9 +135,19 @@ def render_charts(overview: DashboardOverview) -> None:
     st.caption("Seriousness criteria can overlap, so their shares do not add up to 100%.")
 
 
+def render_outcomes(outcomes: OutcomeSummary) -> None:
+    st.subheader("Patient outcomes")
+    left, right = st.columns([3, 2])
+    left.plotly_chart(outcome_chart(outcomes.table))
+    right.dataframe(outcomes.table, hide_index=True)
+    st.caption("\"Unknown\" means the outcome was reported as unknown or conflicts across "
+               "duplicate rows; \"Not reported\" means no outcome was recorded. "
+               "\"percent_of_known\" compares only reports with a known outcome.")
+
+
 def render_overview(path: Path) -> None:
     selection = sidebar_filters(options_for(str(path)))
-    matched, total, overview, quality = summarize_selection(str(path), **selection)
+    matched, total, overview, outcomes, quality = summarize_selection(str(path), **selection)
 
     st.caption(DISCLAIMER)
     st.markdown(f"Showing **{matched:,} of {total:,} reports** that match the selected filters.")
@@ -140,6 +158,9 @@ def render_overview(path: Path) -> None:
         st.write(f"Initial receipt dates: {overview.first_received:%d %b %Y} to "
                  f"{overview.last_received:%d %b %Y}")
     render_charts(overview)
+
+    if outcomes is not None:
+        render_outcomes(outcomes)
 
     st.subheader("Report association")
     st.dataframe(overview.association, hide_index=True)
