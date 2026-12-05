@@ -8,7 +8,8 @@ import streamlit as st
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
 from src.patient_outcomes import OUTCOME_COLUMN, OutcomeSummary, summarize_outcomes
-from src.result_exports import TABLE_TITLES, combined_csv_bytes, export_tables, to_csv_bytes
+from src.result_exports import (TABLE_TITLES, combined_csv_bytes, describe_filters,
+                                export_tables, to_csv_bytes)
 from src.report_filters import (FilterOptions, ReportFilter, apply_filters, filter_options,
                                 quality_counts, quality_table)
 from src.visualizations import (
@@ -144,21 +145,6 @@ def render_outcomes(outcomes: OutcomeSummary) -> None:
     st.caption("\"Unknown\" means the outcome was reported as unknown or conflicts across "
                "duplicate rows; \"Not reported\" means no outcome was recorded. "
                "\"percent_of_known\" compares only reports with a known outcome.")
-
-
-def describe_filters(selection: dict) -> dict:
-    """Human-readable filter settings, recorded inside every export."""
-    description = {}
-    if selection["genders"] is not None:
-        description["Gender"] = ", ".join(selection["genders"]) or "None selected"
-    if selection["age_range"] is not None:
-        low, high = selection["age_range"]
-        unknown = "included" if selection["include_unknown_age"] else "excluded"
-        description["Age (years)"] = f"{low}-{high}, unknown age {unknown}"
-    if selection["date_range"] is not None:
-        start, end = selection["date_range"]
-        description["Initial receipt date"] = f"{start} to {end}"
-    return description
 
 
 def render_exports(overview: DashboardOverview, outcomes: OutcomeSummary | None,

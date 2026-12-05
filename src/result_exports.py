@@ -101,3 +101,20 @@ def combined_csv_bytes(tables: dict[str, pd.DataFrame]) -> bytes:
                      .assign(Table=TABLE_TITLES[name]))
     combined = pd.concat(parts, ignore_index=True)[["Table", "Category", "Measure", "Value"]]
     return to_csv_bytes(combined)
+
+
+def describe_filters(selection: dict) -> dict:
+    """Human-readable filter settings, recorded inside every export."""
+    description = {}
+    if selection.get("genders") is not None:
+        description["Gender"] = ", ".join(selection["genders"]) or "None selected"
+    if selection.get("age_range") is not None:
+        low, high = selection["age_range"]
+        unknown = "included" if selection.get("include_unknown_age", True) else "excluded"
+        description["Age (years)"] = f"{low}-{high}, unknown age {unknown}"
+    if selection.get("date_range") is not None:
+        start, end = selection["date_range"]
+        undated = "included" if selection.get("include_undated", True) else "excluded"
+        description["Initial receipt date"] = (f"{start} to {end}, "
+                                               f"reports without a date {undated}")
+    return description
