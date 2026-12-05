@@ -23,8 +23,8 @@
 ## Filtering rules
 
 - **Gender (`GENDER_ENG`)**: values are trimmed; missing or blank values appear as "Unknown" so those reports can still be selected or excluded deliberately.
-- **Age (`AGE_Y`)**: Health Canada's age converted to years, so ages recorded in months or days compare correctly. Bounds are inclusive. Reports without a usable age are kept by default and can be excluded with the checkbox. That choice changes the denominator, so it is left to the user and visible on screen.
-- **Date (`DATINTRECEIVED`)**: the initial receipt date, consistent with US05 and US09. Bounds are inclusive. Undated reports are dropped once a date range is applied, because they cannot be placed inside it.
+- **Age (`AGE_Y`)**: Health Canada's age converted to years, so ages recorded in months or days compare correctly. Bounds are inclusive. Missing, non-numeric, negative and infinite ages are treated as unknown, so they never set the slider bounds. Reports with an unknown age are kept by default and can be excluded with the checkbox, which shows how many there are. If every known age is the same, the sidebar shows that age as a caption instead of a slider, because a slider needs two different bounds.
+- **Date (`DATINTRECEIVED`)**: the initial receipt date, consistent with US05 and US09. Bounds are inclusive. Reports without a parseable receipt date cannot be placed in a range, so they are kept by default and the "Include reports without a receipt date" option shows how many there are and lets the user exclude them. The default full range therefore never drops reports silently.
 - **Combination**: criteria are combined with AND. An empty gender selection matches nothing on purpose. It is not treated as "all".
 - **Whole reports**: a report is kept with all of its rows if any of its rows matches. Identifiers are normalized with the same rules as US04, so `0005` in the drug table matches report `5`.
 - **Errors**: reversed age or date ranges, or a filter on a missing column, raise `ValueError` instead of silently returning misleading results.
@@ -48,9 +48,26 @@ python -m pytest tests/test_report_filters.py tests/test_dashboard_filters_app.p
 python -m streamlit run app.py
 ```
 
+## Data quality panel
+
+The panel shows two columns. **Source data** counts every row in the files: invalid report IDs, duplicate ID rows, drug and reaction rows that do not link to a known report, reports with unknown age and reports without a receipt date. **Selected reports** counts the same measures for the current filter selection. Filtering keeps only rows with a valid, known report ID, so invalid and unlinked rows are always 0 in the selected column. The source column is calculated once and cached.
+
+## Review changes (PR #59)
+
+Sam's review found a crash on a valid one-report dataset with `AGE_Y = 40` (equal slider bounds), slider bounds that accepted negative or non-finite ages, undated reports silently excluded by the default date range, and a data-quality panel that was calculated after invalid IDs had already been removed. Each has a regression test committed before the fix:
+
+| Phase | Commit message | Result (full suite) |
+| --- | --- | --- |
+| RED | `test: reproduce fixed-age crash, undated exclusion and cohort contracts (refs #52)` | 15 failed, 112 passed |
+| GREEN | `fix: handle a single known age, keep undated reports and split quality counts (refs #52)` | 127 passed |
+
 ## Integration notes for teammates
 
-Any analysis can respect the same filters by taking `apply_filters(...)` output instead of the raw tables. For example, US09 can pass `filtered.reports` to `summarize_reporting_trends`, and US07/US08 can use `filtered.report_drugs` and `filtered.reactions`. Their denominators then match the overview.
+Any analysis can respect the same filters by taking `apply_filters(...)` output instead of the raw tables:
+
+- **US08 (reactions):** use `filtered.report_ids` as the cohort, for example `summarize_reactions(filtered.reactions, report_ids=filtered.report_ids)`. The cohort includes selected reports that have no reaction rows, so percentages share the overview denominator (`test_selected_report_ids_include_reports_without_reactions`).
+- **US09 (trends):** pass `filtered.reports` and the explicit selected period, `start_date, end_date = filtered.period` (`None` when no date filter is applied), to `summarize_reporting_trends` (`test_selected_period_feeds_reporting_trends`).
+- **US07 (drugs):** use `filtered.report_drugs` with the same `report_ids`.
 
 ## Definition of Done
 

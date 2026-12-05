@@ -8,7 +8,8 @@ import streamlit as st
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
 from src.patient_outcomes import OUTCOME_COLUMN, OutcomeSummary, summarize_outcomes
-from src.report_filters import FilterOptions, ReportFilter, apply_filters, filter_options
+from src.report_filters import (FilterOptions, ReportFilter, apply_filters, filter_options,
+                                quality_counts, quality_table)
 from src.visualizations import (
     outcome_chart,
     seriousness_classification_chart,
@@ -34,21 +35,29 @@ def options_for(path: str) -> FilterOptions:
     return filter_options(load(path)["reports"])
 
 
+@st.cache_resource(show_spinner=False)
+def source_quality(path: str) -> list[int]:
+    datasets = load(path)
+    return quality_counts(datasets["reports"], datasets["report_drugs"], datasets["reactions"])
+
+
 # Cached by the selected criteria (cheap to hash) rather than by the DataFrames,
 # so returning to an earlier selection is instant on the full dataset.
 @st.cache_resource(show_spinner="Updating results...", max_entries=32)
-def summarize_selection(path: str, genders, age_range, include_unknown_age, date_range):
+def summarize_selection(path: str, genders, age_range, include_unknown_age, date_range,
+                        include_undated):
     datasets = load(path)
+    tables = (datasets["reports"], datasets["report_drugs"], datasets["reactions"])
     criteria = ReportFilter(genders=None if genders is None else list(genders),
                             age_range=age_range, include_unknown_age=include_unknown_age,
-                            date_range=date_range)
-    filtered = apply_filters(datasets["reports"], datasets["report_drugs"],
-                             datasets["reactions"], criteria)
+                            date_range=date_range, include_undated=include_undated)
+    filtered = apply_filters(*tables, criteria)
     overview = build_overview(filtered.reports, filtered.report_drugs, filtered.reactions)
     # Outcomes are optional so the page still works on extracts without the column.
     outcomes = (summarize_outcomes(filtered.reports)
                 if OUTCOME_COLUMN in filtered.reports.columns else None)
-    return filtered.matched_reports, filtered.total_reports, overview, outcomes
+    quality = quality_table(*tables, filtered, source_counts=source_quality(path))
+    return filtered.matched_reports, filtered.total_reports, overview, outcomes, quality
 
 
 def load_or_stop(path: Path):
@@ -68,20 +77,30 @@ def _age_bounds(options: FilterOptions) -> tuple[int, int]:
     return low, high if high == options.max_age else high + 1
 
 
+def _plural(count: int) -> str:
+    return f"{count:,} report{'' if count == 1 else 's'}"
+
+
 def sidebar_filters(options: FilterOptions) -> dict:
     """Draw only the filters the data supports and return the selection."""
     st.sidebar.header("Filters")
     selection = {"genders": None, "age_range": None, "include_unknown_age": True,
-                 "date_range": None}
+                 "date_range": None, "include_undated": True}
     if options.genders is not None:
         selection["genders"] = tuple(st.sidebar.multiselect(
             "Gender", options.genders, default=options.genders, key="gender_filter"))
     if options.min_age is not None:
         low, high = _age_bounds(options)
-        selection["age_range"] = st.sidebar.slider("Age (years)", low, high, (low, high),
-                                                   key="age_filter")
+        if low == high:
+            # A slider needs two different bounds; one known age needs no range.
+            st.sidebar.caption(f"Age: every report with a known age is {low} years.")
+            selection["age_range"] = (low, high)
+        else:
+            selection["age_range"] = st.sidebar.slider("Age (years)", low, high, (low, high),
+                                                       key="age_filter")
         selection["include_unknown_age"] = st.sidebar.checkbox(
-            "Include reports with unknown age", True, key="unknown_age_filter")
+            f"Include reports with unknown age ({_plural(options.unknown_age_reports)})", True,
+            key="unknown_age_filter")
     if options.first_date is not None:
         first, last = options.first_date.date(), options.last_date.date()
         picked = st.sidebar.date_input("Initial receipt date", (first, last), first, last,
@@ -89,6 +108,9 @@ def sidebar_filters(options: FilterOptions) -> dict:
         # While a user is choosing a new range the widget briefly holds one date.
         if len(picked) == 2:
             selection["date_range"] = tuple(picked)
+        selection["include_undated"] = st.sidebar.checkbox(
+            f"Include reports without a receipt date ({_plural(options.undated_reports)})", True,
+            key="undated_filter")
     return selection
 
 
@@ -125,7 +147,7 @@ def render_outcomes(outcomes: OutcomeSummary) -> None:
 
 def render_overview(path: Path) -> None:
     selection = sidebar_filters(options_for(str(path)))
-    matched, total, overview, outcomes = summarize_selection(str(path), **selection)
+    matched, total, overview, outcomes, quality = summarize_selection(str(path), **selection)
 
     st.caption(DISCLAIMER)
     st.markdown(f"Showing **{matched:,} of {total:,} reports** that match the selected filters.")
@@ -143,11 +165,10 @@ def render_overview(path: Path) -> None:
     st.subheader("Report association")
     st.dataframe(overview.association, hide_index=True)
     with st.expander("Data quality"):
-        st.write(f"Rows with invalid report IDs: {overview.seriousness.invalid_id_rows:,}")
-        st.write(f"Duplicate report ID rows: {overview.seriousness.duplicate_id_rows:,}")
-        st.write(f"Drug rows not linked to a known report: {overview.unlinked_drug_records:,}")
-        st.write(f"Reaction rows not linked to a known report: "
-                 f"{overview.unlinked_reaction_records:,}")
+        st.caption("Source data covers every row in the files. Rows with an invalid or "
+                   "unknown report ID can never match a filter, so they are 0 for the "
+                   "selected reports.")
+        st.dataframe(quality, hide_index=True)
 
 
 def render_about() -> None:
@@ -158,7 +179,9 @@ def render_about() -> None:
         "so report counts use distinct report identifiers. Drug and reaction records count "
         "rows linked to a known report; rows whose report ID is missing or not in the "
         "reports file are excluded and shown under Data quality. Filters keep or drop whole "
-        "reports, and every percentage uses the reports that match the current filters."
+        "reports, and every percentage uses the reports that match the current filters. "
+        "Reports with an unknown age or no receipt date are included unless you untick "
+        "the matching sidebar option."
     )
     st.info(DISCLAIMER)
 
