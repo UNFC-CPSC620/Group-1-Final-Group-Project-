@@ -129,3 +129,29 @@ def test_fixture_indicator_columns_match_seriousness_module():
     from src.seriousness import INDICATOR_LABELS
 
     assert set(INDICATORS) == set(INDICATOR_LABELS)
+
+
+def test_record_counts_separate_raw_rows_from_rows_linked_to_known_reports():
+    """Orphan and missing child keys stay visible as raw rows but are not linked records."""
+    reports = reports_frame({"REPORT_ID": "7"})
+    report_drugs = drugs_frame((1, "7"), (2, "999"), (3, None))
+    reactions = reactions_frame((10, "0007"), (11, "999"))
+
+    overview = build(reports, report_drugs, reactions)
+
+    assert (overview.drug_records, overview.reaction_records) == (3, 2)
+    assert (overview.linked_drug_records, overview.linked_reaction_records) == (1, 1)
+    assert (overview.unlinked_drug_records, overview.unlinked_reaction_records) == (2, 1)
+
+
+def test_per_report_averages_use_only_linked_records():
+    reports = reports_frame({"REPORT_ID": "7"})
+    report_drugs = drugs_frame((1, "7"), (2, "999"), (3, None))
+    reactions = reactions_frame((10, "0007"), (11, "999"))
+
+    overview = build(reports, report_drugs, reactions)
+
+    assert overview.drugs_per_report == pytest.approx(1.0)
+    assert overview.reactions_per_report == pytest.approx(1.0)
+    assert overview.association.set_index("association").loc[
+        "Both drugs and reactions", "reports"] == 1
