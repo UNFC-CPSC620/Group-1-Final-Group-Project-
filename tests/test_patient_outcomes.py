@@ -141,3 +141,13 @@ def test_outcome_chart_draws_counts_in_table_order(reports):
     assert isinstance(figure, go.Figure)
     assert list(figure.data[0].y) == list(summary.table["outcome"])[::-1]
     assert "8" in figure.layout.title.text
+
+
+def test_outcome_chart_leaves_room_for_value_labels(reports):
+    pytest.importorskip("plotly.graph_objects")
+    from src.visualizations import outcome_chart
+
+    figure = outcome_chart(summarize(reports).table)
+
+    assert figure.data[0].cliponaxis is False
+    assert figure.layout.xaxis.range[1] >= 3 * 1.15
