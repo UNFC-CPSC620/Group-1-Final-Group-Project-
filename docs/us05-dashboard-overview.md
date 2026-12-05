@@ -27,7 +27,7 @@ The page reuses existing, already-reviewed work instead of duplicating it: `load
 ## Design decisions
 
 - **Distinct reports, not rows.** A report can have several drugs and reactions, so joining the tables and counting rows would inflate totals. Every count is based on distinct valid `REPORT_ID`s, and the association table (both / drugs only / reactions only / neither) always sums to the distinct report total.
-- **Orphan child records are ignored in the association** (they can't belong to a report that is not in the reports table), but still counted as raw drug or reaction records so nothing is hidden.
+- **Linked records versus raw rows** (changed after Sam's review on PR #58). A drug or reaction row only counts as a record when its `REPORT_ID` matches a known report. Rows with a missing ID, or an ID that is not in the reports table, are kept out of the KPI totals and out of the per-report averages, because dividing every raw row by the distinct report count would overstate drugs and reactions per report. They are not hidden: `DashboardOverview` keeps the raw totals too, and the Data quality panel shows how many unlinked rows were excluded.
 - **`DATINTRECEIVED` for the date range**, following the US09 reasoning that it is the initial receipt date; `DATRECEIVED` is the latest receipt and can fall in 2026.
 - **Same function for full and filtered data.** `build_overview()` accepts any subset of the three tables, so US06 filters can reuse it without new counting logic.
 - **`CV_DATA_DIR` environment variable** lets tests (and teammates) point the app at another data folder. The default is still `data/`.
