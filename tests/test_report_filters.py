@@ -83,15 +83,22 @@ def test_unknown_age_can_be_excluded(datasets):
     assert ids(result.reports) == [1, 3, 5]
 
 
-def test_date_range_is_inclusive_and_drops_undated_reports(datasets):
-    result = apply(datasets, date_range=("2024-01-05", "2024-03-14"))
+def test_date_range_is_inclusive_and_drops_undated_reports_when_asked(datasets):
+    result = apply(datasets, date_range=("2024-01-05", "2024-03-14"), include_undated=False)
 
     assert ids(result.reports) == [1, 2]
 
 
+def test_undated_reports_are_kept_by_default_with_a_date_range(datasets):
+    # Review on #59: the default full date range must not silently drop undated reports.
+    result = apply(datasets, date_range=("2024-01-05", "2024-03-14"))
+
+    assert ids(result.reports) == [1, 2, 5]
+
+
 def test_filters_combine_with_and_logic(datasets):
     result = apply(datasets, genders=["Female"], age_range=(30, 100),
-                   date_range=("2024-01-01", "2025-12-31"))
+                   date_range=("2024-01-01", "2025-12-31"), include_undated=False)
 
     assert ids(result.reports) == [1]
 
@@ -151,3 +158,79 @@ def test_inputs_are_not_modified(datasets):
 
     for original, copy in zip(datasets, copies):
         pd.testing.assert_frame_equal(original, copy)
+
+
+def test_options_count_undated_and_unknown_age_reports(datasets):
+    options = filters().filter_options(datasets[0])
+
+    assert options.undated_reports == 1
+    assert options.unknown_age_reports == 1
+
+
+@pytest.mark.parametrize("bad_age", [-5, float("inf"), float("-inf"), "abc"])
+def test_invalid_ages_do_not_set_slider_bounds_and_count_as_unknown(datasets, bad_age):
+    reports, report_drugs, reactions = datasets
+    reports = reports.astype({"AGE_Y": object})
+    reports.loc[reports["REPORT_ID"] == 3, "AGE_Y"] = bad_age
+
+    options = filters().filter_options(reports)
+    known_only = filters().apply_filters(
+        reports, report_drugs, reactions,
+        filters().ReportFilter(age_range=(0, 120), include_unknown_age=False))
+
+    assert (options.min_age, options.max_age) == (34, 70)
+    assert options.unknown_age_reports == 2
+    assert ids(known_only.reports) == [1, 2, 5]
+
+
+def test_a_single_known_age_gives_equal_bounds(datasets):
+    single = reports_frame({"REPORT_ID": 1, "AGE_Y": 40})
+
+    options = filters().filter_options(single)
+
+    assert (options.min_age, options.max_age) == (40, 40)
+
+
+def test_selected_report_ids_include_reports_without_reactions(datasets):
+    # US08 contract: the reaction denominator is every selected report, with or without reactions.
+    result = apply(datasets, genders=["Male"])
+
+    assert sorted(result.report_ids) == ["2", "5"]
+    assert ids(result.reactions) == [5, 5]
+
+
+def test_selected_period_feeds_reporting_trends(datasets):
+    # US09 contract: trends use the selected reports and the explicit selected period.
+    from src.reporting_trends import summarize_reporting_trends
+
+    result = apply(datasets, date_range=("2024-01-01", "2024-12-31"))
+    start, end = result.period
+    trends = summarize_reporting_trends(result.reports, start_date=start, end_date=end)
+
+    assert result.period == (pd.Timestamp("2024-01-01"), pd.Timestamp("2024-12-31"))
+    assert trends.selected_reports == 2
+    assert trends.undated_reports == 1
+    assert len(trends.monthly) == 12
+    assert apply(datasets).period is None
+
+
+def test_quality_table_separates_source_and_selected_counts():
+    reports = reports_frame(
+        {"REPORT_ID": 1, "GENDER_ENG": "Female", "AGE_Y": 30, "DATINTRECEIVED": "05-JAN-24"},
+        {"REPORT_ID": 1, "GENDER_ENG": "Female", "AGE_Y": 30, "DATINTRECEIVED": "05-JAN-24"},
+        {"REPORT_ID": 2, "GENDER_ENG": "Male", "AGE_Y": None, "DATINTRECEIVED": None},
+        {"REPORT_ID": None, "GENDER_ENG": "Male", "AGE_Y": 50, "DATINTRECEIVED": "05-JAN-24"},
+    )
+    data = (reports, drugs_frame((10, 1), (11, 999)), reactions_frame((20, 2), (21, None)))
+    module = filters()
+    selected = module.apply_filters(*data, module.ReportFilter(genders=["Female"]))
+
+    table = module.quality_table(*data, selected).set_index("Measure")
+
+    assert list(table.columns) == ["Source data", "Selected reports"]
+    assert table.loc["Rows with invalid report IDs"].tolist() == [1, 0]
+    assert table.loc["Duplicate report ID rows"].tolist() == [1, 1]
+    assert table.loc["Drug rows not linked to a known report"].tolist() == [1, 0]
+    assert table.loc["Reaction rows not linked to a known report"].tolist() == [1, 0]
+    assert table.loc["Reports with unknown age"].tolist() == [1, 0]
+    assert table.loc["Reports without a receipt date"].tolist() == [1, 0]
