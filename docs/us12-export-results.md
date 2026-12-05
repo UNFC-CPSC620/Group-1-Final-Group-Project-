@@ -24,6 +24,7 @@
 
 - **Exports reuse the on-screen summaries.** Nothing is recalculated for export, so a downloaded file always matches what the user sees, including the filters.
 - **Each file documents itself.** The summary table records the filter settings (for example "Filter: Gender = Female"), so an exported file can be interpreted later without the dashboard.
+- **The summary uses the same linked counts as the KPIs.** Drug and reaction records in the export are rows linked to a known report, and the unlinked rows are listed on their own lines, matching the US05 fix from the PR #58 review.
 - **Two formats.** Separate CSVs are easiest to chart in Excel. The combined long-format file (`Table, Category, Measure, Value`) is easiest to load into another tool in one step.
 - **Percentages are rounded to two decimals**, and files are UTF-8 with a byte-order mark so Excel displays accented characters correctly.
 - **The outcome table is optional.** It is exported only when the data includes outcomes, matching US11.
