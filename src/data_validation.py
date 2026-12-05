@@ -39,13 +39,21 @@ def validate_datasets(
     Duplicate primary keys count every affected non-null row. Missing foreign
     keys are reported separately from non-null keys absent from reports.
     Each non-null report ID referenced by both child tables counts once.
+    Raise ValueError if an input is missing required key columns.
     """
-    issues: list[ValidationIssue] = []
     child_tables = (
         ("report_drugs", report_drugs, "REPORT_DRUG_ID"),
         ("reactions", reactions, "REACTION_ID"),
     )
-    for table, frame, column in (("reports", reports, "REPORT_ID"), *child_tables):
+    tables = (("reports", reports, "REPORT_ID"), *child_tables)
+    for table, frame, primary_key in tables:
+        missing_columns = {primary_key, "REPORT_ID"}.difference(frame.columns)
+        if missing_columns:
+            missing_names = ", ".join(sorted(missing_columns))
+            raise ValueError(f"{table} is missing required columns: {missing_names}")
+
+    issues: list[ValidationIssue] = []
+    for table, frame, column in tables:
         keys = frame[column]
         missing = keys.isna()
         duplicates = keys.duplicated(keep=False) & ~missing
