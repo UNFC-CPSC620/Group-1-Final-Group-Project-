@@ -24,6 +24,41 @@ def test_accepts_valid_primary_and_foreign_keys(datasets):
     [
         (0, "reports", "REPORT_ID"),
         (1, "report_drugs", "REPORT_DRUG_ID"),
+        (1, "report_drugs", "REPORT_ID"),
+        (2, "reactions", "REACTION_ID"),
+        (2, "reactions", "REPORT_ID"),
+    ],
+)
+def test_describes_missing_required_column(datasets, index, table, column):
+    frames = list(datasets)
+    frames[index] = frames[index].drop(columns=column)
+
+    with pytest.raises(ValueError) as error:
+        data_validation.validate_datasets(*frames)
+
+    message = str(error.value)
+    assert table in message
+    assert column in message
+
+
+def test_describes_all_missing_required_columns_in_one_dataset(datasets):
+    reports, report_drugs, reactions = datasets
+    report_drugs = report_drugs.drop(columns=["REPORT_DRUG_ID", "REPORT_ID"])
+
+    with pytest.raises(ValueError) as error:
+        data_validation.validate_datasets(reports, report_drugs, reactions)
+
+    message = str(error.value)
+    assert "report_drugs" in message
+    assert "REPORT_DRUG_ID" in message
+    assert "REPORT_ID" in message
+
+
+@pytest.mark.parametrize(
+    ("index", "table", "column"),
+    [
+        (0, "reports", "REPORT_ID"),
+        (1, "report_drugs", "REPORT_DRUG_ID"),
         (2, "reactions", "REACTION_ID"),
     ],
 )
