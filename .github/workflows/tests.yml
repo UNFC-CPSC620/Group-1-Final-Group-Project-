@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/us03-data-cleaning
+      - feature/us07-drug-involvement
 
 jobs:
   test:
