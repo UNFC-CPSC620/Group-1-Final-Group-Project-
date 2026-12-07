@@ -41,11 +41,10 @@ def _cohort(report_ids: Iterable) -> pd.Index:
                     .dropna().unique(), dtype=object)
 
 
-def available_products(
-    report_drugs: pd.DataFrame, *, involvement: str = "combined",
-    report_ids: Iterable | None = None,
-) -> list[str]:
-    """Return distinct nonblank product labels for the eligible report cohort."""
+def _eligible_products(
+    report_drugs: pd.DataFrame, involvement: str, report_ids: Iterable | None,
+) -> pd.DataFrame:
+    """Build one filtered product-ID view for both discovery and rankings."""
     _require(report_drugs, DRUG_COLUMNS)
     roles = _valid_roles(involvement)
     ids = normalize_report_ids(report_drugs["REPORT_ID"])
@@ -54,8 +53,18 @@ def available_products(
     eligible = ids.notna() & role.isin(roles) & names.notna() & names.ne("")
     if report_ids is not None:
         eligible &= ids.isin(_cohort(report_ids))
-    choices = sorted(names.loc[eligible].unique(), key=lambda value: (value.casefold(), value))
-    return list({value.casefold(): value for value in reversed(choices)}.values())[::-1]
+    return pd.DataFrame({"id": ids.loc[eligible], "product": names.loc[eligible],
+                         "key": names.loc[eligible].str.casefold()})
+
+
+def available_products(
+    report_drugs: pd.DataFrame, *, involvement: str = "combined",
+    report_ids: Iterable | None = None,
+) -> list[str]:
+    """Return distinct nonblank product labels for the eligible report cohort."""
+    products = _eligible_products(report_drugs, involvement, report_ids)
+    return (products.sort_values(["key", "product"])
+            .drop_duplicates("key")["product"].tolist())
 
 
 def summarize_co_reporting(
@@ -71,24 +80,17 @@ def summarize_co_reporting(
     reaction labels are trimmed and retained as supplied. Combined involvement
     includes suspect and concomitant roles, with overlapping IDs counted once.
     """
-    _require(report_drugs, DRUG_COLUMNS)
     _require(reactions, REACTION_COLUMNS)
-    roles = _valid_roles(involvement)
     if top_n is not None and (isinstance(top_n, bool) or
                               not isinstance(top_n, Integral) or top_n <= 0):
         raise ValueError("top_n must be a positive integer or None")
     if product is not None and not isinstance(product, str):
         raise ValueError("product must be a string or None")
 
-    ids = normalize_report_ids(report_drugs["REPORT_ID"])
-    role = report_drugs["DRUGINVOLV_ENG"].astype("string").str.strip().str.casefold()
-    names = report_drugs["DRUGNAME"].astype("string").str.strip()
-    eligible = ids.notna() & role.isin(roles) & names.notna() & names.ne("")
-    if report_ids is not None:
-        eligible &= ids.isin(_cohort(report_ids))
+    products = _eligible_products(report_drugs, involvement, report_ids)
     target = (product or "").strip().casefold()
-    selected = pd.Index(ids.loc[eligible & names.str.casefold().eq(target).fillna(False)]
-                        .dropna().unique(), dtype=object)
+    selected = pd.Index(products.loc[products["key"].eq(target), "id"].unique(),
+                        dtype=object)
 
     reaction_ids = normalize_report_ids(reactions["REPORT_ID"])
     terms = reactions["PT_NAME_ENG"].astype("string").str.strip()
