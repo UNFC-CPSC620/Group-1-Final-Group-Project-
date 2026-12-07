@@ -5,6 +5,8 @@ from typing import Iterable
 
 import pandas as pd
 
+from .report_ids import normalize_report_ids
+
 
 @dataclass
 class ReactionSummary:
@@ -22,15 +24,6 @@ class ReactionSummary:
     unique_system_organ_classes: int
     preferred_terms: pd.DataFrame
     system_organ_classes: pd.DataFrame
-
-
-def _normalize_ids(values: pd.Series) -> pd.Series:
-    text = values.astype("string").str.strip()
-    valid = text.str.fullmatch(r"[+]?[0-9]+(?:\.0+)?", na=False)
-    canonical = (text.str.replace(r"^\+", "", regex=True)
-                 .str.replace(r"\.0+$", "", regex=True)
-                 .str.lstrip("0"))
-    return canonical.where(valid & canonical.ne("").fillna(False))
 
 
 def _clean_labels(values: pd.Series) -> pd.Series:
@@ -80,13 +73,13 @@ def summarize_reactions(
                               not isinstance(top_n, Integral) or top_n <= 0):
         raise ValueError("top_n must be a positive integer or None")
 
-    ids = _normalize_ids(reactions["REPORT_ID"])
+    ids = normalize_report_ids(reactions["REPORT_ID"])
     valid = ids.notna()
     if report_ids is None:
         included = valid
         denominator = ids.nunique()
     else:
-        cohort = _normalize_ids(pd.Series(list(report_ids), dtype="object")).dropna().unique()
+        cohort = normalize_report_ids(pd.Series(list(report_ids), dtype="object")).dropna().unique()
         included = valid & ids.isin(cohort)
         denominator = len(cohort)
     data = reactions.loc[included, ["PT_NAME_ENG", "SOC_NAME_ENG"]].reset_index(drop=True)
