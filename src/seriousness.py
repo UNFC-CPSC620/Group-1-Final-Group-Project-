@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from .report_ids import normalize_report_ids as _canonical_ids
+
 
 INDICATOR_LABELS = {
     "HOSP_REQUIRED": "Hospitalization required",
@@ -31,18 +33,6 @@ class SeriousnessSummary:
 
 def _normalized_text(values: pd.Series) -> pd.Series:
     return values.astype("string").str.strip().str.casefold()
-
-
-def _canonical_ids(values: pd.Series) -> pd.Series:
-    """Accept positive integer IDs without round-tripping through a float."""
-    text = _normalized_text(values)
-    valid = text.str.fullmatch(r"[+]?[0-9]+(?:\.0+)?", na=False)
-    canonical = (
-        text.str.replace(r"^\+", "", regex=True)
-        .str.replace(r"\.0+$", "", regex=True)
-        .str.lstrip("0")
-    )
-    return canonical.where(valid & canonical.ne("").fillna(False))
 
 
 def _evidence_counts(positive: pd.Series, negative: pd.Series) -> tuple[int, int, int]:

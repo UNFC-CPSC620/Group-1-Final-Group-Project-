@@ -3,6 +3,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from .report_ids import normalize_report_ids
+
 
 @dataclass
 class ReportingTrendSummary:
@@ -18,15 +20,6 @@ class ReportingTrendSummary:
     selected_reports: int
     monthly: pd.DataFrame
     annual: pd.DataFrame
-
-
-def _normalize_ids(values: pd.Series) -> pd.Series:
-    text = values.astype("string").str.strip()
-    valid = text.str.fullmatch(r"[+]?[0-9]+(?:\.0+)?", na=False)
-    canonical = (text.str.replace(r"^\+", "", regex=True)
-                 .str.replace(r"\.0+$", "", regex=True)
-                 .str.lstrip("0"))
-    return canonical.where(valid & canonical.ne("").fillna(False))
 
 
 def _parse_dates(values: pd.Series) -> pd.Series:
@@ -96,7 +89,7 @@ def summarize_reporting_trends(
     if start is not None and end is not None and start > end:
         raise ValueError("start_date must not follow end_date")
 
-    ids = _normalize_ids(reports["REPORT_ID"])
+    ids = normalize_report_ids(reports["REPORT_ID"])
     valid_ids = ids.notna()
     dates = reports.loc[valid_ids, "DATINTRECEIVED"].reset_index(drop=True)
     text = dates.astype("string").str.strip()
