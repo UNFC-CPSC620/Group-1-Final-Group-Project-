@@ -5,6 +5,9 @@ from pathlib import Path
 
 import streamlit as st
 
+from src.dashboard_analyses import analysis_pages, RENDERERS
+from src.data_cleaning import clean_datasets
+from src.data_validation import validate_datasets
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
 from src.patient_outcomes import OUTCOME_COLUMN, OutcomeSummary, summarize_outcomes
@@ -22,7 +25,6 @@ DISCLAIMER = (
     "Suspected adverse reaction reports do not establish causation, incidence "
     "or individual risk. Counts reflect reporting activity only."
 )
-PAGES = ("Overview", "About the data")
 # CV_DATA_DIR lets tests (and teammates) point the app at another folder.
 DATA_DIR = Path(os.environ.get("CV_DATA_DIR", Path(__file__).parent / "data"))
 
@@ -32,9 +34,16 @@ def load(path: str):
     return load_datasets(Path(path))
 
 
+@st.cache_resource(show_spinner="Cleaning source data...")
+def prepared(path: str):
+    raw = load(path)
+    names = ("reports", "report_drugs", "reactions")
+    return dict(zip(names, clean_datasets(*(raw[name] for name in names))))
+
+
 @st.cache_resource(show_spinner=False)
 def options_for(path: str) -> FilterOptions:
-    return filter_options(load(path)["reports"])
+    return filter_options(prepared(path)["reports"])
 
 
 @st.cache_resource(show_spinner=False)
@@ -43,29 +52,34 @@ def source_quality(path: str) -> list[int]:
     return quality_counts(datasets["reports"], datasets["report_drugs"], datasets["reactions"])
 
 
-# Cached by the selected criteria (cheap to hash) rather than by the DataFrames,
-# so returning to an earlier selection is instant on the full dataset.
-@st.cache_resource(show_spinner="Updating results...", max_entries=32)
-def summarize_selection(path: str, genders, age_range, include_unknown_age, date_range,
-                        include_undated):
-    datasets = load(path)
-    tables = (datasets["reports"], datasets["report_drugs"], datasets["reactions"])
+# Use a small bounded cache keyed by criteria, not the large DataFrames.
+@st.cache_resource(show_spinner="Updating cohort...", max_entries=4)
+def selected_data(path: str, genders, age_range, include_unknown_age, date_range,
+                  include_undated):
+    datasets = prepared(path)
     criteria = ReportFilter(genders=None if genders is None else list(genders),
                             age_range=age_range, include_unknown_age=include_unknown_age,
                             date_range=date_range, include_undated=include_undated)
-    filtered = apply_filters(*tables, criteria)
+    return apply_filters(datasets["reports"], datasets["report_drugs"],
+                         datasets["reactions"], criteria)
+
+
+@st.cache_resource(show_spinner="Updating results...", max_entries=8)
+def summarize_selection(path: str, **selection):
+    filtered = selected_data(path, **selection)
     overview = build_overview(filtered.reports, filtered.report_drugs, filtered.reactions)
-    # Outcomes are optional so the page still works on extracts without the column.
     outcomes = (summarize_outcomes(filtered.reports)
                 if OUTCOME_COLUMN in filtered.reports.columns else None)
-    quality = quality_table(*tables, filtered, source_counts=source_quality(path))
+    raw = load(path)
+    quality = quality_table(raw["reports"], raw["report_drugs"], raw["reactions"],
+                            filtered, source_counts=source_quality(path))
     return filtered.matched_reports, filtered.total_reports, overview, outcomes, quality
 
 
 def load_or_stop(path: Path):
     """Load the CSVs or show actionable guidance and stop this run."""
     try:
-        return load(str(path))
+        return prepared(str(path))
     except FileNotFoundError as error:
         st.error(f"Data files not found in {path}. Place reports.csv, report_drugs.csv "
                  f"and reactions.csv in the data folder. ({error})")
@@ -183,12 +197,18 @@ def render_overview(path: Path) -> None:
     with st.expander("Data quality"):
         st.caption("Source data covers every row in the files. Rows with an invalid or "
                    "unknown report ID can never match a filter, so they are 0 for the "
-                   "selected reports.")
+                   "selected reports. The analytical tables are cleaned before filtering, including removal of exact duplicate rows.")
         st.dataframe(quality, hide_index=True)
     render_exports(overview, outcomes, describe_filters(selection))
 
 
-def render_about() -> None:
+@st.cache_resource(show_spinner=False)
+def validation_for(path: str):
+    raw = load(path)
+    return validate_datasets(raw["reports"], raw["report_drugs"], raw["reactions"])
+
+
+def render_about(path: Path) -> None:
     st.header("About the data")
     st.markdown(
         "Data come from Health Canada's Canada Vigilance program for reports initially "
@@ -196,19 +216,37 @@ def render_about() -> None:
         "so report counts use distinct report identifiers. Drug and reaction records count "
         "rows linked to a known report; rows whose report ID is missing or not in the "
         "reports file are excluded and shown under Data quality. Filters keep or drop whole "
-        "reports, and every percentage uses the reports that match the current filters. "
+        "reports; each page explains its percentage denominator. "
         "Reports with an unknown age or no receipt date are included unless you untick "
         "the matching sidebar option."
     )
     st.info(DISCLAIMER)
+    st.subheader("Source key validation")
+    validation = validation_for(str(path))
+    st.write(f"Reports linked to both a drug and a reaction: "
+             f"{validation['reports_with_drugs_and_reactions']:,}")
+    if validation["issues"]:
+        st.dataframe(validation["issues"], hide_index=True)
+    else:
+        st.success("No missing, duplicate or orphan key issues detected in source tables.")
 
 
 st.set_page_config(page_title="Canada Vigilance Analytics", layout="wide")
 st.title("Canada Vigilance Adverse Reaction Analytics Tool")
-page = st.sidebar.radio("Navigation", PAGES)
-load_or_stop(DATA_DIR)
+datasets = load_or_stop(DATA_DIR)
+page = st.sidebar.radio("Navigation", ["Overview", *analysis_pages(datasets), "About the data"])
 
 if page == "Overview":
     render_overview(DATA_DIR)
+elif page == "About the data":
+    render_about(DATA_DIR)
 else:
-    render_about()
+    selection = sidebar_filters(options_for(str(DATA_DIR)))
+    filtered = selected_data(str(DATA_DIR), **selection)
+    st.caption(DISCLAIMER)
+    st.markdown(f"Showing **{filtered.matched_reports:,} of {filtered.total_reports:,} reports** "
+                "that match the selected filters.")
+    if filtered.is_empty:
+        st.warning("No reports match the selected filters. Widen or reset the filters.")
+    RENDERERS[page](filtered, describe_filters(selection))
+
