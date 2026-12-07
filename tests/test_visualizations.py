@@ -66,3 +66,16 @@ def test_charts_show_a_message_instead_of_bars_when_no_reports_match():
                    seriousness_indicator_chart(empty_ind)):
         assert len(figure.data) == 0
         assert "No reports" in figure.layout.annotations[0].text
+
+
+def test_value_labels_have_room_inside_the_plot_area():
+    """Outside labels on the longest bar must not be clipped at the chart edge."""
+    from src.visualizations import seriousness_classification_chart, seriousness_indicator_chart
+
+    vertical = seriousness_classification_chart(classification())
+    horizontal = seriousness_indicator_chart(indicators())
+
+    assert vertical.data[0].cliponaxis is False
+    assert horizontal.data[0].cliponaxis is False
+    assert vertical.layout.yaxis.range[1] >= 6 * 1.15
+    assert horizontal.layout.xaxis.range[1] >= 40.0 * 1.15

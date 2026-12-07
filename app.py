@@ -8,6 +8,8 @@ import streamlit as st
 from src.dashboard_overview import DashboardOverview, build_overview
 from src.data_loader import load_datasets
 from src.patient_outcomes import OUTCOME_COLUMN, OutcomeSummary, summarize_outcomes
+from src.result_exports import (TABLE_TITLES, combined_csv_bytes, describe_filters,
+                                export_tables, to_csv_bytes)
 from src.report_filters import (FilterOptions, ReportFilter, apply_filters, filter_options,
                                 quality_counts, quality_table)
 from src.visualizations import (
@@ -145,6 +147,20 @@ def render_outcomes(outcomes: OutcomeSummary) -> None:
                "\"percent_of_known\" compares only reports with a known outcome.")
 
 
+def render_exports(overview: DashboardOverview, outcomes: OutcomeSummary | None,
+                   description: dict) -> None:
+    st.subheader("Export results")
+    st.caption("Exports contain aggregated results only (no individual reports) and "
+               "reflect the filters currently applied.")
+    tables = export_tables(overview, outcomes, description)
+    st.download_button("Download all results (CSV)", combined_csv_bytes(tables),
+                       file_name="canada_vigilance_results.csv", mime="text/csv")
+    columns = st.columns(len(tables))
+    for column, (name, frame) in zip(columns, tables.items()):
+        column.download_button(f"{TABLE_TITLES[name]} (CSV)", to_csv_bytes(frame),
+                               file_name=f"{name}.csv", mime="text/csv")
+
+
 def render_overview(path: Path) -> None:
     selection = sidebar_filters(options_for(str(path)))
     matched, total, overview, outcomes, quality = summarize_selection(str(path), **selection)
@@ -169,6 +185,7 @@ def render_overview(path: Path) -> None:
                    "unknown report ID can never match a filter, so they are 0 for the "
                    "selected reports.")
         st.dataframe(quality, hide_index=True)
+    render_exports(overview, outcomes, describe_filters(selection))
 
 
 def render_about() -> None:
