@@ -53,7 +53,7 @@ def test_sidebar_navigation_offers_overview_and_about_pages(monkeypatch, data_di
     app = run_app(monkeypatch, data_dir)
     navigation = app.sidebar.radio[0]
 
-    assert list(navigation.options) == ["Overview", "About the data"]
+    assert list(navigation.options) == ["Overview", "Reporting trends", "About the data"]
     navigation.set_value("About the data").run()
     assert not app.exception
 
