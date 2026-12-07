@@ -29,7 +29,9 @@ python -m streamlit run app.py
 ```bash
 python -m pytest -q
 ```
-Tests will be added during Sprint execution. No tests or analytics are implemented yet.
+Tests use small synthetic fixtures, so the original CSV files are not needed to run them.
+
+To use data stored somewhere else, set `CV_DATA_DIR` to that folder before launching the app.
 
 ## Architecture
 - app.py: Streamlit entry point
@@ -46,4 +48,4 @@ REPORT_ID links the three tables. Use distinct report identifiers where appropri
 Use issue-linked feature branches, peer-reviewed pull requests, and Red–Green–Refactor for selected stories. Close issues only when acceptance criteria and the agreed Definition of Done are met. Team estimates, assignments and Sprint dates require team approval.
 
 ## Status
-Initial scaffold only; analytical functionality is pending.
+The overview page (US05) shows distinct report totals, record counts, report association and seriousness charts. Sidebar filters (US06) narrow every result by gender, age and initial receipt date. Patient outcomes (US11) are summarized by distinct report, with Unknown and Not reported shown separately. All summaries can be downloaded as CSV (US12), and the exports follow the active filters. Other analyses are added as their stories are merged.
