@@ -1,8 +1,9 @@
 import re
-from datetime import date, datetime
 from numbers import Integral
 
 import pandas as pd
+
+from .receipt_dates import parse_receipt_dates
 
 
 def _normalize_report_ids(values: pd.Series) -> pd.Series:
@@ -100,67 +101,8 @@ def _validate_age(values: pd.Series) -> pd.Series:
 
 
 def _validate_dates(values: pd.Series) -> pd.Series:
-    """
-    Parse supported date formats.
-
-    Supported formats:
-    - YYYY-MM-DD
-    - DD-MMM-YY
-    - YYYY-MM-DD HH:MM:SS
-    - YYYY-MM-DDTHH:MM:SS
-
-    Invalid dates become NaT.
-    """
-
-    supported_formats = [
-        "%Y-%m-%d",
-        "%d-%b-%y",
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S"
-    ]
-
-    parsed_values = []
-
-    for value in values:
-        if pd.isna(value):
-            parsed_values.append(pd.NaT)
-            continue
-
-        if isinstance(value, (pd.Timestamp, datetime, date)):
-            parsed_values.append(
-                pd.to_datetime(value, errors="coerce")
-            )
-            continue
-
-        if not isinstance(value, str):
-            parsed_values.append(pd.NaT)
-            continue
-
-        text = value.strip()
-
-        if not text:
-            parsed_values.append(pd.NaT)
-            continue
-
-        parsed_date = pd.NaT
-
-        for date_format in supported_formats:
-            try:
-                parsed_date = datetime.strptime(
-                    text,
-                    date_format
-                )
-                break
-            except ValueError:
-                continue
-
-        parsed_values.append(parsed_date)
-
-    return pd.Series(
-        pd.to_datetime(parsed_values, errors="coerce"),
-        index=values.index,
-        name=values.name
-    )
+    """Keep timestamp precision while sharing the analytical date rules."""
+    return parse_receipt_dates(values, normalize=False)
 
 
 def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:

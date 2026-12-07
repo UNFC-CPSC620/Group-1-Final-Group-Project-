@@ -10,14 +10,11 @@ import pandas as pd
 
 # Reuse the identifier rules already reviewed in US04 rather than keeping a
 # second copy; issue #49 tracks moving them into one shared helper.
+from src.receipt_dates import parse_receipt_dates
 from src.seriousness import SeriousnessSummary, _canonical_ids, summarize_seriousness
 
 _ASSOCIATIONS = ("Both drugs and reactions", "Drugs only", "Reactions only", "Neither")
-_DATE_FORMATS = (
-    (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{2}", "%d-%b-%y"),      # source style: 05-JAN-24
-    (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{4}", "%d-%b-%Y"),
-    (r"[0-9]{4}-[0-9]{2}-[0-9]{2}.*", "ISO8601"),        # cleaned or exported data
-)
+
 
 
 @dataclass
@@ -43,16 +40,6 @@ class DashboardOverview:
     @property
     def unlinked_reaction_records(self) -> int:
         return self.reaction_records - self.linked_reaction_records
-
-
-def parse_receipt_dates(values: pd.Series) -> pd.Series:
-    """Parse DATINTRECEIVED strings; unrecognized or missing values become NaT."""
-    text = values.astype("string").str.strip()
-    parsed = pd.Series(pd.NaT, index=text.index, dtype="datetime64[ns]")
-    for pattern, fmt in _DATE_FORMATS:
-        mask = text.str.fullmatch(pattern, na=False)
-        parsed[mask] = pd.to_datetime(text[mask], format=fmt, errors="coerce")
-    return parsed.dt.normalize()
 
 
 def _require_report_id(**frames: pd.DataFrame) -> None:

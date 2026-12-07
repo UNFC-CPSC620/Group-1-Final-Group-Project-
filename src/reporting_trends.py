@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from .report_ids import normalize_report_ids
+from .receipt_dates import parse_receipt_dates as _parse_dates
 
 
 @dataclass
@@ -20,21 +21,6 @@ class ReportingTrendSummary:
     selected_reports: int
     monthly: pd.DataFrame
     annual: pd.DataFrame
-
-
-def _parse_dates(values: pd.Series) -> pd.Series:
-    """Accept the provided English month style and unambiguous ISO dates/times."""
-    text = values.astype("string").str.strip()
-    result = pd.Series(pd.NaT, index=text.index, dtype="datetime64[ns]")
-    formats = (
-        (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{2}", "%d-%b-%y"),
-        (r"[0-9]{2}-[A-Za-z]{3}-[0-9]{4}", "%d-%b-%Y"),
-        (r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?)?", "ISO8601"),
-    )
-    for pattern, fmt in formats:
-        mask = text.str.fullmatch(pattern, na=False)
-        result.loc[mask] = pd.to_datetime(text.loc[mask], format=fmt, errors="coerce")
-    return result.dt.normalize()
 
 
 def _bound(value, name):
