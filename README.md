@@ -47,5 +47,19 @@ REPORT_ID links the three tables. Use distinct report identifiers where appropri
 
 Use issue-linked feature branches, peer-reviewed pull requests, and Red–Green–Refactor for selected stories. Close issues only when acceptance criteria and the agreed Definition of Done are met. Team estimates, assignments and Sprint dates require team approval.
 
-## Status
-The overview page (US05) shows distinct report totals, record counts, report association and seriousness charts. Sidebar filters (US06) narrow every result by gender, age and initial receipt date. Patient outcomes (US11) are summarized by distinct report, with Unknown and Not reported shown separately. All summaries can be downloaded as CSV (US12), and the exports follow the active filters. Other analyses are added as their stories are merged.
+## Dashboard guide
+- **Overview (US04–US06, US11):** report totals, linked record counts, seriousness, outcomes and data quality.
+- **Drug involvement (US07):** distinct reports and product labels by suspect/concomitant role. Roles overlap.
+- **Adverse reactions (US08):** top MedDRA preferred terms and system organ classes by distinct reports.
+- **Reporting trends (US09):** monthly and annual distinct report counts by initial receipt date, excluding undated or conflicting dates.
+- **Drug–reaction co-reporting (US10):** select a product and suspect/concomitant/combined involvement. Each reaction's denominator is all selected reports naming that product; co-reporting does not establish causation.
+- **About the data:** definitions, limitations and key validation results.
+
+Gender, age and inclusive receipt-date filters apply to every analytical page. The loader preserves identifiers; the cleaner trims text, validates relevant fields and removes exact duplicates. Report IDs link the selected cohort with drugs and reactions. Missing age/date values are included by default where those filters are available. Each page supports aggregate CSV downloads (US12), with the applicable filters and analytical settings. No individual report IDs are exported.
+
+To include the optional original-data regression, set `VIGILANCE_DATA_DIR` to the folder holding the three supplied CSVs before running pytest. These files must stay outside Git. For example:
+
+```bash
+VIGILANCE_DATA_DIR=/path/to/data python -m pytest -q
+CV_DATA_DIR=/path/to/data python -m streamlit run app.py
+```
